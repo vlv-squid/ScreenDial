@@ -31,7 +31,8 @@
 | **硬件控制** | 内屏亮度 / 软件对比度 / 内置扬声器音量；外屏 DDC/CI 亮度、对比度与音量，支持 **高频突发指令合并**、任意满量程换算及滚轮微调 |
 | **原生功能键 & 快捷键** | 可选接管 `F1/F2/F10–F12`（鼠标所在外屏、固定显示器、多屏同步），内屏默认保留系统原生控制；另备可自由录制的全局快捷键（含冲突检测与暂停拦截） |
 | **HUD 与预设恢复** | 目标屏幕底部原生材质 HUD（不抢焦点、不拦截点击）；办公 / 阅读 / 影音预设按屏隔离失败重试，唤醒与重连自动恢复 |
-| **轻量与安全更新** | 零第三方依赖原生 Swift 构建；内置 GitHub Releases 自动更新检查、进度下载、**SHA256 与签名校验**、原子替换与失败回滚 |
+| **色彩与 HDR** | 统一 `ColorEngine` 色彩管线：超低亮度（20–100%）、软件对比度、暖色温、Gamma 与 RGB 增益（退出自动干净恢复）；公开 API **HDR/EDR 状态检测**、**ICC 配置文件切换**及外屏 DDC 色彩能力只读探测 |
+| **轻量与安全更新** | 零第三方依赖原生 Swift 多文件构建；内置 GitHub Releases 自动更新检查、进度下载、**SHA256 与签名校验**、原子替换与失败回滚 |
 
 <div align="center">
 
@@ -76,7 +77,7 @@
 | --- | --- |
 | **外屏 DDC/CI** | 按厂商、产品和序列号与 `DCPAVServiceProxy` 唯一匹配；检测到重复标识或镜像冲突时自动暂停写入。单外屏已实测，多外屏已完成匹配与路由模拟测试，仍欢迎更多实机反馈。 |
 | **自定义 / 通用 HiDPI** | 两组验证型号使用精确档案；其余型号按原生显示比例（`gcd`）派生实验性配置。写入 `/Library/Displays` 需管理员授权与重启，**首次写入自动备份至 `/Library/Application Support/ScreenDial`**，可从「显示模式 → 一键恢复原始 HiDPI 配置…」还原。 |
-| **色彩与接口** | 硬件亮度/音量依赖非公开 `DisplayServices` / `IOAVService` 接口；内屏软件对比度修改 Gamma 曲线，可能与夜览或色彩管理工具冲突。 |
+| **色彩与接口** | 硬件亮度/音量依赖非公开 `DisplayServices` / `IOAVService` 接口；软件色彩管线修改 Gamma 表（恢复时调用 `CGDisplayRestoreColorSyncSettings()` 减少与夜览/原彩冲突），HDR 开关因 macOS 无公开 API 暂提供状态检测与系统设置跳转。 |
 | **更新与签名** | 当前使用临时签名（未 Apple 公证）。应用内更新会严格校验 `SHA256SUMS`、包标识、版本号与 `codesign --verify --strict --deep`。未来接入 Developer ID 后可平滑迁移至 Sparkle 2 EdDSA 更新。 |
 
 ## 本地构建
@@ -86,23 +87,35 @@
 ```sh
 git clone https://github.com/vlv-squid/ScreenDial.git
 cd ScreenDial
-zsh test.sh        # 零硬件写入回归测试
-zsh build.sh       # 编译并临时签名 ScreenDial.app
-zsh package.sh     # 生成 dist/ 下的 DMG、ZIP 与 SHA256SUMS
+zsh Scripts/test.sh     # 零硬件写入多文件回归测试
+zsh Scripts/build.sh    # 多文件编译并临时签名 ScreenDial.app
+zsh Scripts/package.sh  # 生成 dist/ 下的 DMG、ZIP 与 SHA256SUMS
 open ScreenDial.app
 ```
 
-只读硬件诊断（不打印序列号）：
+只读硬件与 HDR 诊断（不打印序列号）：
 
 ```sh
 ./ScreenDial.app/Contents/MacOS/ScreenDial --diagnose
 ```
 
+## 项目结构
+
+```text
+Sources/
+  App/        # main.swift、ScreenDial.swift、Controls.swift
+  Hardware/   # Hardware.swift、ColorEngine.swift、MediaKeys.swift
+  Features/   # Studio.swift、Updater.swift
+Tests/        # Tests.swift（零硬件写入回归测试）
+Scripts/      # Icon.swift、build.sh、test.sh、package.sh
+docs/         # 应用图标与 README 截图
+```
+
 ## 路线图
 
 - **V3.4**：核心稳定性与性能优化、DDC 指令合并、原生功能键、通用 HiDPI 派生、GitHub Releases 自动更新与 DMG 安装包
-- **V3.5**：全新设置侧边栏、菜单栏定制、中英文国际化
-- **V3.6+**：显示器排列/旋转/主屏切换、输入源切换、自定义自动化规则与快捷指令
+- **V3.5**：目录重组与多文件编译、统一色彩引擎（超低亮度/色温/Gamma/RGB）、HDR/EDR 状态检测、ICC 切换、独立「显示器」设置页与 `MITNC-1.1` 发布包
+- **V3.6+**：菜单栏定制、中英文国际化、显示器排列/旋转/主屏切换、输入源切换与自动化规则
 
 ## License
 

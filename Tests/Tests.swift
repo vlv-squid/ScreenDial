@@ -1,4 +1,12 @@
-// Run via test.sh. No hardware writes.
+// Run via Scripts/test.sh. No hardware writes.
+import AppKit
+import CoreGraphics
+import Foundation
+
+let app = NSApplication.shared
+app.setActivationPolicy(.accessory)
+let dial = Dial()
+
 precondition(Hardware.match("a", ["b", "a"], ["a", "b"]) == 1)
 precondition(Hardware.match("a", ["a", "a"], ["a", "a"]) == nil)
 precondition(Hardware.match("a", [nil, nil], ["a", "b"]) == nil)
@@ -151,6 +159,29 @@ for d in Hardware.onlineDisplays() {
   if !k.isEmpty && k != "0-0-0" { precondition(!diag.joined(separator: "\n").contains(k)) }
 }
 print("PASS: privacy-safe diagnostics summary")
+
+// Unified ColorEngine math, clamping, HDR summary, and read-only ColorSync enumeration
+let linear = Curve(r: [0.0, 0.5, 1.0], g: [0.0, 0.5, 1.0], b: [0.0, 0.5, 1.0])
+var identity = ColorState()
+let same = ColorEngine.transformTable(base: linear, state: identity)
+precondition(identity.isIdentity && same.r == linear.r && same.g == linear.g && same.b == linear.b)
+var dimmed = ColorState(brightnessDim: 50, contrast: 100, warmth: 0, gamma: 100, redGain: 100, greenGain: 100, blueGain: 100)
+let dimOut = ColorEngine.transformTable(base: linear, state: dimmed)
+precondition(abs(dimOut.r[2] - 0.5) < 0.001 && abs(dimOut.b[2] - 0.5) < 0.001)
+var warm = ColorState(brightnessDim: 100, contrast: 100, warmth: 100, gamma: 100, redGain: 100, greenGain: 100, blueGain: 100)
+let warmOut = ColorEngine.transformTable(base: linear, state: warm)
+precondition(warmOut.r[2] > warmOut.g[2] && warmOut.g[2] > warmOut.b[2])
+var outOfRange = ColorState(brightnessDim: 1, contrast: 200, warmth: -10, gamma: 10, redGain: 20, greenGain: 150, blueGain: 10)
+outOfRange.clamp()
+precondition(outOfRange.brightnessDim == 20 && outOfRange.contrast == 130 && outOfRange.warmth == 0 && outOfRange.gamma == 70 && outOfRange.redGain == 50 && outOfRange.greenGain == 100 && outOfRange.blueGain == 50)
+let hdrOff = HDRStatus(potentialEDR: 1.0, currentEDR: 1.0, referenceEDR: 1.0)
+let hdrOn = HDRStatus(potentialEDR: 2.0, currentEDR: 1.5, referenceEDR: 1.0)
+precondition(!hdrOff.supportsHDR && hdrOn.supportsHDR)
+let iccCount = ColorEngine.installedProfiles().count
+precondition(iccCount >= 0)
+let probeMsg = ColorEngine.hdrSymbolProbe()
+precondition(!probeMsg.isEmpty)
+print("PASS: ColorEngine LUT composition, clamping, HDR status, ICC list (\(iccCount)), HDR probe")
 
 // Burst coalescing & non-100 DDC range using mock transport (no hardware writes)
 let mockQueue = DispatchQueue(label: "ScreenDial.MockDDC")

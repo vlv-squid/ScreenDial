@@ -218,6 +218,11 @@ func speaker(_ set: Float? = nil) -> Float? {
 }
 struct Curve {
   var r, g, b: [Float]
+  init(r: [Float], g: [Float], b: [Float]) {
+    self.r = r
+    self.g = g
+    self.b = b
+  }
   init?(_ d: UInt32) {
     let n = CGDisplayGammaTableCapacity(d)
     guard n > 1 else { return nil }
@@ -260,7 +265,8 @@ final class Level: NSSlider {
 extension Dial {
   static let bus = DispatchQueue(label: "ScreenDial.DDC")
   func level(
-    _ title: String, _ icon: String, _ current: Double, _ min: Double = 0, _ max: Double = 100
+    _ title: String, _ icon: String, _ current: Double, _ min: Double = 0, _ max: Double = 100,
+    into targetMenu: NSMenu? = nil
   ) -> Level {
     let container = NSView(frame: NSRect(x: 0, y: 0, width: 330, height: 34))
     let symbol = NSImageView(frame: NSRect(x: 13, y: 8, width: 18, height: 18))
@@ -285,8 +291,45 @@ extension Dial {
     for v in [symbol, tag, b, b.valueLabel] as [NSView] { container.addSubview(v) }
     let row = NSMenuItem()
     row.view = container
-    menu.addItem(row)
+    (targetMenu ?? menu).addItem(row)
     return b
+  }
+  func colorSubmenu(_ d: UInt32) {
+    let colorMenu = group(menu, "色彩与 HDR", "paintpalette")
+    colorMenu.delegate = self
+    builders[ObjectIdentifier(colorMenu)] = { [weak self, weak colorMenu] in
+      guard let self, let colorMenu else { return }
+      let hdr = HDRStatus.inspect(display: d)
+      self.info(colorMenu, hdr.summary, hdr.supportsHDR ? "sun.max.trianglebadge.exclamationmark" : "display")
+      if hdr.supportsHDR {
+        self.info(colorMenu, "HDR 模式下软件色彩可能降低动态范围", "exclamationmark.triangle")
+      }
+      colorMenu.addItem(.separator())
+      let st = ColorEngine.shared.state(for: d)
+      let dimBar = self.level("超低亮度", "moon.stars.fill", Double(st.brightnessDim), 20, 100, into: colorMenu)
+      dimBar.toolTip = "通过 Gamma 曲线继续压暗，100% 为原始亮度。"
+      dimBar.commit = { [weak dimBar] v in
+        if !ColorEngine.shared.setDimming(d, v) { dimBar?.valueLabel.stringValue = "失败" }
+      }
+      let warmBar = self.level("暖色温", "thermometer.medium", Double(st.warmth), 0, 100, into: colorMenu)
+      warmBar.toolTip = "减少蓝光比例，0% 为原始色温。"
+      warmBar.commit = { [weak warmBar] v in
+        if !ColorEngine.shared.setWarmth(d, v) { warmBar?.valueLabel.stringValue = "失败" }
+      }
+      let gammaBar = self.level("Gamma", "camera.filters", Double(st.gamma), 70, 130, into: colorMenu)
+      gammaBar.toolTip = "100% 为中性 Gamma。"
+      gammaBar.commit = { [weak gammaBar] v in
+        if !ColorEngine.shared.setGamma(d, v) { gammaBar?.valueLabel.stringValue = "失败" }
+      }
+      colorMenu.addItem(.separator())
+      let resetItem = self.action(colorMenu, "恢复此屏幕色彩", "arrow.counterclockwise", #selector(resetSingleColor(_:)))
+      resetItem.representedObject = d
+      if #available(macOS 27.0, *) { self.showIcons(colorMenu) }
+    }
+  }
+  @objc func resetSingleColor(_ sender: NSMenuItem) {
+    guard let d = sender.representedObject as? UInt32 else { return }
+    _ = ColorEngine.shared.reset(d)
   }
   func controls(_ d: UInt32) {
     if CGDisplayIsBuiltin(d) != 0 {
@@ -300,16 +343,13 @@ extension Dial {
           }
         }
       }
-      if let base = curves[d] ?? Curve(d) {
-        let b = level("软件对比度", "circle.lefthalf.filled", Double(contrast[d] ?? 100), 70, 130)
+      if ColorEngine.shared.state(for: d).contrast != 100 || Curve(d) != nil {
+        let b = level(
+          "软件对比度", "circle.lefthalf.filled", Double(ColorEngine.shared.state(for: d).contrast),
+          70, 130)
         b.toolTip = "100% 为原始曲线，退出时恢复。"
-        b.commit = { [weak self, weak b] v in
-          guard base.apply(d, Float(v) / 100) else {
-            b?.valueLabel.stringValue = "失败"
-            return
-          }
-          self?.curves[d] = v == 100 ? nil : base
-          self?.contrast[d] = v
+        b.commit = { [weak b] v in
+          if !ColorEngine.shared.setContrast(d, v) { b?.valueLabel.stringValue = "失败" }
         }
       }
       if let v = speaker() {
@@ -334,6 +374,7 @@ extension Dial {
         channel(d, UInt8(code)).attach(b)
       }
     }
+    colorSubmenu(d)
   }
   func channel(_ d: UInt32, _ code: UInt8) -> MonitorChannel {
     let key = "\(d)-\(screenKey(d))-\(code)"
@@ -343,9 +384,7 @@ extension Dial {
     return new
   }
   @objc func resetCurves() {
-    for (d, base) in curves { _ = base.apply(d, 1) }
-    curves.removeAll()
-    contrast.removeAll()
+    ColorEngine.shared.resetAll()
   }
 }
 // Shared cache and burst-coalescing coordinator for DDC/CI hotkey & preset access.

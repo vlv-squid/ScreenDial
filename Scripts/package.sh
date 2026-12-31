@@ -1,9 +1,10 @@
 #!/bin/zsh
 set -euo pipefail
-cd "${0:A:h}"
+ROOT="${0:A:h:h}"
+cd "$ROOT"
 v=$(cat VERSION)
 echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
-zsh build.sh
+zsh Scripts/build.sh
 codesign --verify --strict --deep ScreenDial.app
 rm -rf dist
 mkdir -p dist

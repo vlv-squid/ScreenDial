@@ -1,20 +1,16 @@
-## ScreenDial 3.4.0
+## ScreenDial 3.5.0
 
 ### 新增功能
-- **DMG 拖装安装包**：Release 同时提供 `ScreenDial-3.4.0-arm64.dmg`（拖入 Applications 即可）与 `ScreenDial-3.4.0-arm64.zip`（供应用内自动更新使用），均纳入 `SHA256SUMS` 校验。
-- **原生键盘功能键接管（可选，默认关闭）**：支持接管 `F1/F2/F10–F12` 调节亮度、音量与静音，提供「鼠标所在外屏（内屏保留系统原生）」「固定显示器」「多屏同步」三种模式及辅助功能权限引导。
-- **GitHub Releases 自动更新**：支持启动 24 小时静默检查与手动检查、更新日志展示、下载进度、严格校验 `SHA256SUMS` / 包标识 / 版本号 / 代码签名，并在原目录原子替换（失败自动回滚，保留设置与登录项）。
-- **通用 HiDPI 配置派生**：除两组已验证型号保留精确参数外，其余显示器可按原生像素比例（`gcd`）派生实验性 HiDPI 配置；已有备份时在「显示模式」子菜单提供一键恢复入口。
-- **诊断与关于页**：设置窗口新增应用图标与「诊断与关于」页，支持一键复制不含序列号的脱敏诊断信息（命令行亦支持 `--diagnose`）。
-- **README 视觉更新**：顶部加入原生应用图标，优化安装、权限与路线图说明。
+- **统一色彩引擎（`ColorEngine`）**：将软件对比度、超低亮度（20%–100%）、暖色温（0%–100%）、Gamma（70%–130%）与 RGB 三通道增益（50%–100%）合并为单条查表管线，避免互相覆写；全部恢复或退出应用时调用 `CGDisplayRestoreColorSyncSettings()`，避免覆盖系统夜览 / 原彩变化。
+- **独立「显示器」设置页**：每台屏幕独立展示分辨率、刷新率、HDR/EDR 状态与色彩滑块，支持 **ICC 色彩配置文件切换**（`ColorSync`）、外屏 **DDC 色彩能力只读探测**（`0x14 / 0x16 / 0x18 / 0x1A`）及一键跳转系统显示设置（HDR 开关）。
+- **菜单栏「色彩与 HDR」子菜单**：按需懒加载每屏 HDR/EDR 只读状态、超低亮度、暖色温、Gamma 与单屏色彩恢复入口。
+- **诊断增强**：`--diagnose` 与「诊断与关于」页新增每屏 HDR/EDR 摘要与私有 HDR 符号只读探测（仍严格脱敏，不含序列号）。
 
-### 稳定性与性能优化
-- 新增 `DDCCoordinator` 统一缓存与高频突发写入合并（修复连按期间丢步），支持非 100 满量程 DDC 换算。
-- 统一按 `CGGetOnlineDisplayList` 检测重复显示标识，修复镜像模式提示不一致；`runPreset` 改为按屏隔离失败重试。
-- 缓存 SF Symbols、覆盖 `.plist`（按 mtime）与内置扬声器 `AudioDeviceID`；修复快捷键录制期间自身热键被拦截、关闭缩放面板未释放与写失败多余等待。
-- 菜单热开均值从 `11.655 ms` 降至 `3.548 ms`（-69.6%），子菜单均值从 `11.115 ms` 降至 `3.577 ms`（-67.8%），无手动池压测峰值 RSS 从 `231.75 MB` 降至 `106.58 MB`（-54.0%）。
+### 工程与许可
+- **仓库目录结构重组**：规范划分为 `Sources/App`、`Sources/Hardware`、`Sources/Features`、`Tests` 与 `Scripts`，并由文件拼接改为真正的 **多文件 `swiftc` 编译**（零第三方依赖，保留真实文件名与行号报错）。
+- **正式内置 `MITNC-1.1` 协议**：本次发布的 DMG 与 ZIP 安装包及应用内「关于」页已全部切换至 `MIT + No Capture License (MITNC-1.1)`（`LicenseRef-MITNC-1.1`）。
 
 ### 校验与说明
-Apple Silicon · macOS 15+ 构建目标。使用临时签名，未做 Apple 公证；下载后可通过 `shasum -a 256 -c SHA256SUMS --ignore-missing` 校验。升级前请先退出旧版，原有偏好设置与预设将保留。原生功能键、真实多外屏、睡眠唤醒及实验性通用 HiDPI 仍需更多实机反馈。
+Apple Silicon · macOS 15+ 构建目标。使用临时签名，未做 Apple 公证；下载后可通过 `shasum -a 256 -c SHA256SUMS --ignore-missing` 校验。升级前请先退出旧版，原有偏好设置与预设将保留。HDR 切换因 macOS 无公开 API 暂保留只读检测与系统设置跳转；XDR 增强尚未在对应硬件上验证。
 
-[MITNC-1.1](https://github.com/vlv-squid/ScreenDial/blob/main/LICENSE)（`LicenseRef-MITNC-1.1`）· 源码可见许可（非 OSI 开源），具体排除条款见 LICENSE。
+[MITNC-1.1](https://github.com/vlv-squid/ScreenDial/blob/v3.5.0/LICENSE)（`LicenseRef-MITNC-1.1`）· 源码可见许可（非 OSI 开源），具体排除条款见 LICENSE。

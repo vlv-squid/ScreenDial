@@ -78,6 +78,7 @@ final class Studio: NSObject, ObservableObject {
   @Published var mediaStatus = "未启用原生功能键"
   @Published var diagLines = [String]()
   @Published var copiedDiag = false
+  @Published var iccProfiles = [ColorProfileInfo]()
   @Published var step = 5
   @Published var target = 0
   @Published var selected = 0
@@ -107,7 +108,7 @@ final class Studio: NSObject, ObservableObject {
         width: m.width, height: m.height, pixels: m.pixelWidth, rate: m.refreshRate,
         light: local ? Hardware.light(d) : await getDDC(d, 16).map { Float($0) / 100 },
         sound: local ? speaker() : await getDDC(d, 98).map { Float($0) / 100 },
-        tone: local ? (dial.contrast[d] ?? 100) : await getDDC(d, 18))
+        tone: local ? ColorEngine.shared.state(for: d).contrast : await getDDC(d, 18))
     }
     return result
   }
@@ -393,13 +394,8 @@ final class Studio: NSObject, ObservableObject {
       if builtin(d) {
         if let x = v.light, Hardware.light(d, x) == nil { paramFailed.insert(k) }
         if let x = v.sound, speaker(x) == nil { paramFailed.insert(k) }
-        if let x = v.tone, x != 100 || dial.curves[d] != nil {
-          if let base = dial.curves[d] ?? Curve(d), base.apply(d, Float(x) / 100) {
-            dial.curves[d] = x == 100 ? nil : base
-            dial.contrast[d] = x
-          } else {
-            paramFailed.insert(k)
-          }
+        if let x = v.tone, x != 100 || ColorEngine.shared.hasActiveAdjustments {
+          if !ColorEngine.shared.setContrast(d, x) { paramFailed.insert(k) }
         }
       } else {
         for (code, n) in [
@@ -455,10 +451,11 @@ final class Studio: NSObject, ObservableObject {
 struct Preferences: View {
   @ObservedObject var model: Studio
   @ObservedObject var updater = Updater.shared
-  let titles = ["配置预设", "键盘快捷键", "自动恢复", "软件更新", "诊断与关于"]
+  @ObservedObject var color = ColorEngine.shared
+  let titles = ["配置预设", "显示器", "键盘快捷键", "自动恢复", "软件更新", "诊断与关于"]
   let icons = [
-    "square.grid.2x2", "keyboard", "arrow.triangle.2.circlepath", "arrow.down.circle",
-    "stethoscope",
+    "square.grid.2x2", "display.2", "keyboard", "arrow.triangle.2.circlepath",
+    "arrow.down.circle", "stethoscope",
   ]
   var body: some View {
     HStack(spacing: 0) {
@@ -469,10 +466,13 @@ struct Preferences: View {
           }
           Text("ScreenDial").font(.headline)
         }.padding(.bottom, 14)
-        ForEach(0..<5, id: \.self) { i in
+        ForEach(0..<6, id: \.self) { i in
           Button {
             model.page = i
-            if i == 4 {
+            if i == 1 && model.iccProfiles.isEmpty {
+              model.iccProfiles = ColorEngine.installedProfiles()
+            }
+            if i == 5 {
               model.diagLines = Hardware.diagnoseLines()
               model.copiedDiag = false
             }
@@ -514,6 +514,91 @@ struct Preferences: View {
             }
           }
         } else if model.page == 1 {
+          ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+              ForEach(NSScreen.screens.compactMap { s -> (UInt32, String)? in
+                guard let id = s.deviceDescription[.init("NSScreenNumber")] as? UInt32 else {
+                  return nil
+                }
+                let name = builtin(id) ? "内建 Retina 显示屏" : (s.localizedName.isEmpty ? "外接显示器 \(id)" : s.localizedName)
+                return (id, name)
+              }, id: \.0) { entry in
+                let d = entry.0
+                let st = color.state(for: d)
+                let hdr = HDRStatus.inspect(display: d)
+                let modeLabel = CGDisplayCopyDisplayMode(d)?.label ?? "未知模式"
+                let currentICC = ColorEngine.currentProfileURL(display: d)?.path ?? ""
+                GroupBox {
+                  VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                      Label(entry.1, systemImage: builtin(d) ? "laptopcomputer" : "display")
+                        .font(.headline)
+                      if CGDisplayIsMain(d) != 0 {
+                        Text("主屏").font(.caption2).padding(.horizontal, 6).padding(.vertical, 2)
+                          .background(Color.accentColor.opacity(0.18), in: Capsule())
+                      }
+                      Spacer()
+                      Button("恢复色彩") {
+                        _ = color.reset(d)
+                        model.status = "已恢复「\(entry.1)」原始色彩"
+                      }.controlSize(.small)
+                    }
+                    Text("\(modeLabel)  ·  \(hdr.summary)")
+                      .font(.caption).foregroundStyle(hdr.supportsHDR ? .orange : .secondary)
+                    colorRow("超低亮度", value: st.brightnessDim, range: 20...100) {
+                      _ = color.setDimming(d, $0)
+                    }
+                    colorRow("软件对比度", value: st.contrast, range: 70...130) {
+                      _ = color.setContrast(d, $0)
+                    }
+                    colorRow("暖色温", value: st.warmth, range: 0...100) {
+                      _ = color.setWarmth(d, $0)
+                    }
+                    colorRow("Gamma", value: st.gamma, range: 70...130) {
+                      _ = color.setGamma(d, $0)
+                    }
+                    HStack(spacing: 10) {
+                      rgbControl("R", value: st.redGain) { _ = color.setRGB(d, r: $0, g: st.greenGain, b: st.blueGain) }
+                      rgbControl("G", value: st.greenGain) { _ = color.setRGB(d, r: st.redGain, g: $0, b: st.blueGain) }
+                      rgbControl("B", value: st.blueGain) { _ = color.setRGB(d, r: st.redGain, g: st.greenGain, b: $0) }
+                    }
+                    if !model.iccProfiles.isEmpty {
+                      Picker("ICC 配置文件", selection: Binding(
+                        get: { currentICC },
+                        set: { path in
+                          let url = path.isEmpty ? nil : URL(fileURLWithPath: path)
+                          model.status = ColorEngine.setCustomProfile(display: d, profileURL: url)
+                            ? "已切换色彩配置文件" : "色彩配置文件切换失败（可能需要系统权限）"
+                        }
+                      )) {
+                        Text("系统默认").tag("")
+                        ForEach(model.iccProfiles) { p in
+                          Text(p.name).tag(p.url.path)
+                        }
+                      }.controlSize(.small)
+                    }
+                    HStack {
+                      if !builtin(d) {
+                        Button("探测 DDC 色彩能力") {
+                          color.probeDDCColor(display: d)
+                        }.controlSize(.small)
+                        if let caps = color.ddcColorCaps[d] {
+                          Text(caps.summary).font(.caption).foregroundStyle(.secondary)
+                        }
+                      }
+                      Spacer()
+                      Button("系统显示设置（HDR）…") {
+                        dial.settings()
+                      }.controlSize(.small)
+                    }
+                  }.padding(8)
+                }
+              }
+              Text("软件亮度、色温、Gamma 与 RGB 通过统一 ColorEngine 曲线合成，退出应用自动恢复；HDR 开关因 macOS 无公开 API，保留状态检测与系统设置跳转。")
+                .font(.caption).foregroundStyle(.secondary)
+            }
+          }
+        } else if model.page == 2 {
           ScrollView {
             VStack(alignment: .leading, spacing: 12) {
               GroupBox {
@@ -594,7 +679,7 @@ struct Preferences: View {
               }
             }
           }
-        } else if model.page == 2 {
+        } else if model.page == 3 {
           GroupBox {
             VStack(alignment: .leading, spacing: 20) {
               Toggle("Mac 或显示器唤醒后恢复", isOn: $model.wake).onChange(of: model.wake) {
@@ -612,7 +697,7 @@ struct Preferences: View {
           }
           Text("连接稳定后等待 2.5 秒再恢复。读取失败时重试一次。分辨率、刷新率、亮度、对比度与音量均采用所选预设。").foregroundStyle(.secondary)
           Button("立即恢复") { model.apply(model.selected) }
-        } else if model.page == 3 {
+        } else if model.page == 4 {
           GroupBox {
             VStack(alignment: .leading, spacing: 14) {
               HStack {
@@ -655,10 +740,15 @@ struct Preferences: View {
           let backupCount = screens().compactMap(Profile.init).filter(\.hasBackup).count
           let axStatus = MediaKeyMonitor.hasPermission() ? "已授权" : "未授权"
           let sysLine = "macOS " + ProcessInfo.processInfo.operatingSystemVersionString
+          let hdrProbe = ColorEngine.hdrSymbolProbe()
+          let hdrSummaries = Hardware.onlineDisplays().map {
+            (builtin($0) ? "内屏: " : "外屏: ") + HDRStatus.inspect(display: $0).summary
+          }
           let reportText =
             (["ScreenDial \(UpdaterCore.currentVersion())", sysLine, "辅助功能权限: \(axStatus)",
               "已备份 HiDPI 配置的在线屏幕: \(backupCount)"]
-              + (model.diagLines.isEmpty ? Hardware.diagnoseLines() : model.diagLines))
+              + (model.diagLines.isEmpty ? Hardware.diagnoseLines() : model.diagLines)
+              + hdrSummaries + [hdrProbe])
             .joined(separator: "\n")
           GroupBox {
             HStack(spacing: 14) {
@@ -711,6 +801,36 @@ struct Preferences: View {
         Divider()
         Label(model.status, systemImage: "info.circle").foregroundStyle(.secondary)
       }.padding(26).padding(.top, 16).frame(maxWidth: .infinity, alignment: .leading)
-    }.frame(width: 760, height: 540).ignoresSafeArea()
+    }.frame(width: 780, height: 560).ignoresSafeArea()
+  }
+  private func colorRow(
+    _ label: String, value: Int, range: ClosedRange<Int>, onChange: @escaping (Int) -> Void
+  ) -> some View {
+    HStack(spacing: 10) {
+      Text(label).font(.caption).frame(width: 70, alignment: .leading)
+      Slider(
+        value: Binding(
+          get: { Double(value) },
+          set: { onChange(Int($0.rounded())) }
+        ),
+        in: Double(range.lowerBound)...Double(range.upperBound)
+      )
+      Text("\(value)%").font(.caption.monospacedDigit()).frame(width: 40, alignment: .trailing)
+    }
+  }
+  private func rgbControl(
+    _ channel: String, value: Int, onChange: @escaping (Int) -> Void
+  ) -> some View {
+    HStack(spacing: 4) {
+      Text(channel).font(.caption.bold()).frame(width: 14)
+      Slider(
+        value: Binding(
+          get: { Double(value) },
+          set: { onChange(Int($0.rounded())) }
+        ),
+        in: 50...100
+      )
+      Text("\(value)").font(.caption2.monospacedDigit()).frame(width: 24, alignment: .trailing)
+    }
   }
 }

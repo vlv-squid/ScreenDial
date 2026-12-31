@@ -26,8 +26,8 @@ jobs:
           set -eu
           swift --version
           test "$(uname -m)" = arm64
-          zsh test.sh
-          zsh package.sh
+          zsh Scripts/test.sh
+          zsh Scripts/package.sh
           echo "version=$(cat VERSION)" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
         with:
