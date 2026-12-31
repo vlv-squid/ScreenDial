@@ -123,6 +123,15 @@ final class ColorEngine: ObservableObject {
     let isRGB = (space == 0x5247_4220) || (space == 0x2042_4752)
     return isMonitor && isRGB
   }
+  static func cleanProfileName(_ raw: String) -> String {
+    // Strip trailing UUID suffixes such as "Color LCD-37D8832A-2D66-02CA-B9F7-8F30A301B230"
+    let pattern = #"-[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}$"#
+    if let range = raw.range(of: pattern, options: .regularExpression) {
+      let stripped = String(raw[..<range.lowerBound]).trimmingCharacters(in: .whitespaces)
+      if !stripped.isEmpty { return stripped }
+    }
+    return raw
+  }
   static func gamutMetadata(name: String, desc: String) -> (short: String, priority: Int) {
     let key = (name + " " + desc).lowercased()
     if key.contains("display p3") { return ("Display P3", 1) }
@@ -133,7 +142,7 @@ final class ColorEngine: ObservableObject {
     if key.contains("2020") { return ("Rec.2020", 6) }
     if key.contains("romm") || key.contains("prophoto") { return ("ROMM RGB", 7) }
     if key.contains("aces") { return ("ACEScg", 8) }
-    return (name, 50)
+    return (cleanProfileName(name), 50)
   }
 
   func state(for d: UInt32) -> ColorState {
@@ -398,7 +407,7 @@ final class ColorEngine: ObservableObject {
       let rawURL = (entry["DeviceProfileURL"] as? URL)
         ?? (entry["DeviceProfileURL"] as? String).map(URL.init(fileURLWithPath:))
     {
-      return "默认 · " + rawURL.deletingPathExtension().lastPathComponent
+      return "默认 · " + cleanProfileName(rawURL.deletingPathExtension().lastPathComponent)
     }
     if let s = NSScreen.screens.first(where: {
       ($0.deviceDescription[.init("NSScreenNumber")] as? UInt32) == d

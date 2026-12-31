@@ -609,6 +609,11 @@ struct Preferences: View {
                           }
                         )) {
                           Text("系统默认（原生）").tag("")
+                          if !currentICC.isEmpty,
+                            !model.iccProfiles.contains(where: { $0.url.standardizedFileURL.path == currentICC })
+                          {
+                            Text("\(activeGamut)（当前）").tag(currentICC)
+                          }
                           ForEach(model.iccProfiles) { p in
                             Text(p.shortLabel == p.name ? p.shortLabel : "\(p.shortLabel) · \(p.name)")
                               .tag(p.url.standardizedFileURL.path)

@@ -38,6 +38,10 @@
 
 <div align="center">
 
+| 显示器、色域切换与 HDR | 诊断与关于 |
+| :---: | :---: |
+| <img src="docs/displays.png" width="372" alt="显示器设置页，含 ColorEngine 滑块、ICC 色域切换与 HDR 状态"> | <img src="docs/about.png" width="372" alt="诊断与关于页，含 MITNC-1.1 与脱敏硬件诊断"> |
+
 | 亮度 HUD | 音量 HUD |
 | :---: | :---: |
 | <img src="docs/brightness.png" width="320" alt="外屏亮度浮窗"> | <img src="docs/sound.png" width="320" alt="外屏音量浮窗"> |

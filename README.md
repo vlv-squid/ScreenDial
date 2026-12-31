@@ -38,6 +38,10 @@ Switch HiDPI modes and refresh rates from the menu bar, control per-display brig
 
 <div align="center">
 
+| Displays, Color Gamut & HDR | Diagnostics & About |
+| :---: | :---: |
+| <img src="docs/displays.png" width="372" alt="Displays tab with ColorEngine sliders, ICC gamut switcher, and HDR status"> | <img src="docs/about.png" width="372" alt="Diagnostics & About tab with MITNC-1.1 and privacy-safe hardware summary"> |
+
 | Brightness HUD | Volume HUD |
 | :---: | :---: |
 | <img src="docs/brightness.png" width="320" alt="External display brightness HUD"> | <img src="docs/sound.png" width="320" alt="External display volume HUD"> |
