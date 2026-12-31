@@ -7,6 +7,17 @@ let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let dial = Dial()
 
+precondition(Redmi.validHost("MiTV-Sample.local"))
+precondition(!Redmi.validHost("MiTV-name.local.example.com"))
+precondition(!Redmi.validHost("MiTV-a@localhost.local"))
+precondition(!Redmi.validHost("MiTV-test.local\n"))
+precondition(Redmi.Reply(status: 0, data: .init(volume: 20, maxVolume: 100)).level == 20)
+precondition(Redmi.Reply(status: 1, data: .init(volume: 20, maxVolume: 100)).level == nil)
+precondition(Redmi.Reply(status: 0, data: .init(volume: 101, maxVolume: 100)).level == nil)
+precondition(Redmi.Reply(status: 0, data: .init(volume: nil, maxVolume: 100)).level == nil)
+print("PASS: Redmi LAN host and volume validation")
+
+
 precondition(Hardware.match("a", ["b", "a"], ["a", "b"]) == 1)
 precondition(Hardware.match("a", ["a", "a"], ["a", "a"]) == nil)
 precondition(Hardware.match("a", [nil, nil], ["a", "b"]) == nil)
@@ -51,6 +62,25 @@ precondition(bar.isEnabled && bar.doubleValue == 61 && sample.failures == 0)
 sample.syncFromHardware(42, max: 100)
 precondition(bar.doubleValue == 42 && sample.failures == 0)
 print("PASS: loading, valid zero, failed readback, recovery, external sync")
+
+let unavailable = MonitorChannel(0, 98)
+let independent = MonitorChannel(0, 18)
+for ch in [unavailable, independent] {
+  ch.finish(nil)
+  ch.finish(nil)
+  precondition(!ch.fallback)
+  ch.finish(nil)
+  precondition(ch.fallback)
+}
+precondition(!unavailable.usesSoftware && independent.usesSoftware && !sample.fallback)
+var soft = reading
+soft.softwareLight = 87
+soft.softwareTone = 106
+let softMerged = baseline.merging(soft)
+precondition(softMerged.light == nil && softMerged.tone == nil && softMerged.sound == 0)
+let softRoundTrip = try JSONDecoder().decode(Memory.self, from: JSONEncoder().encode(softMerged))
+precondition(softRoundTrip.softwareLight == 87 && softRoundTrip.softwareTone == 106)
+print("PASS: per-channel fallback, no stale hardware preset applied to software controls")
 
 // Percentage / raw DDC scaling for non-100 maximums
 precondition(Hardware.percent(from: 0, max: 255) == 0)

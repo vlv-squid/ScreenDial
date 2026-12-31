@@ -17,9 +17,19 @@
 
 ---
 
-## What changed in 3.7.3?
+## 3.8.0 · Adaptive external display controls
 
-With the menu open, press a brightness, volume or mute key. The built-in brightness slider, system volume percentage and mute icon follow macOS. ScreenDial stops listening for these changes when you close the menu. External DDC speaker volume stays independent of system volume.
+ScreenDial checks each control independently. After three unsuccessful reads, only the affected control changes.
+
+| Monitor response | Menu behavior |
+| --- | --- |
+| DDC/CI available | Adjust the corresponding hardware value directly |
+| Brightness or contrast unavailable | Software dimming (20–100%) or software contrast (70–130%). 100% is neutral |
+| Monitor volume unavailable | Hide the monitor slider and keep available Mac audio controls. System volume does not change the monitor’s speaker setting |
+
+Software adjustments can affect HDR range. After changing cables or enabling DDC/CI, choose **Color & Gamut → Retry hardware controls**. Run the executable with `--check-controls` for a read-only report.
+
+**REDMI G Pro 27U (beta)** On the tested XMI product ID 10163, open **Color & Gamut → Redmi remote** and enter the display’s Bonjour hostname (`MiTV-….local`). Use `dns-sd -B _airkan._tcp local.` to find devices and `dns-sd -L "device name" _airkan._tcp local.` to look up a hostname. The optional remote sends relative volume keys over plain HTTP on a trusted LAN. It is off by default and independent of shortcuts and presets.
 
 ## Adjust two displays together
 
@@ -128,7 +138,7 @@ docs/         # App icon and README screenshots
 - **V3.5**: Directory restructure & multi-file `swiftc` build, unified `ColorEngine`, HDR/EDR inspection, dedicated Displays tab, and `MITNC-1.1` release bundles
 - **V3.6**: Display-only RGB ICC gamut switcher, external DDC `0x14` hardware color presets & RGB gains, and custom display aliases
 - **V3.7**: Live in-app English/Chinese switcher (`System / 简体中文 / English` + sidebar `中/EN` toggle), full-height flush sidebar layout & pixel-aligned UI (`820×620`)
-- **V3.8+**: Menu bar customization, display arrangement/rotation/primary switching, DDC input-source switching, and automation rules
+- **V3.9+**: Menu bar customization, display arrangement/rotation/primary switching, DDC input-source switching, and automation rules
 
 ## License
 

@@ -12,6 +12,7 @@ cat > ScreenDial.app/Contents/Info.plist <<PLIST
 <key>CFBundlePackageType</key><string>APPL</string>
 <key>CFBundleVersion</key><string>$v</string><key>CFBundleShortVersionString</key><string>$v</string>
 <key>CFBundleIconFile</key><string>ScreenDial</string>
+<key>NSLocalNetworkUsageDescription</key><string>通过局域网读取和调节已配对的小米显示器音量。</string>
 <key>LSUIElement</key><true/>
 </dict></plist>
 PLIST

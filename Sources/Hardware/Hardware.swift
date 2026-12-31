@@ -412,6 +412,7 @@ struct Curve {
 }
 final class Level: NSSlider {
   let valueLabel = NSTextField(labelWithString: "")
+  weak var caption: NSTextField?
   weak var iconView: NSImageView?
   var commit: ((Int) -> Void)?
   var percent = true
@@ -442,6 +443,7 @@ extension Dial {
     tag.font = .systemFont(ofSize: 12)
     tag.frame = NSRect(x: 36, y: 7, width: 81, height: 20)
     let b = Level(frame: NSRect(x: 117, y: 5, width: 148, height: 24))
+    b.caption = tag
     b.iconView = symbol
     b.minValue = min
     b.maxValue = max
@@ -504,12 +506,21 @@ extension Dial {
         }
       }
       colorMenu.addItem(.separator())
+      if !builtin(d) {
+        let failed = self.channels.values.filter { $0.d == d && $0.fallback }.map { String(format: "0x%02X", $0.id) }.sorted()
+        if !failed.isEmpty {
+          self.info(colorMenu, L10n.t("DDC 未响应 · ", "DDC unavailable · ") + failed.joined(separator: ", "), "exclamationmark.triangle")
+        }
+        self.action(colorMenu, L10n.t("重新检测硬件控制", "Retry hardware controls"), "arrow.clockwise", #selector(retryHardware(_:))).representedObject = d
+        self.addRedmiRemote(d, into: colorMenu)
+      }
       let st = ColorEngine.shared.state(for: d)
       let dimBar = self.level(
         L10n.t("超低亮度", "Dimming"), "moon.stars.fill", Double(st.brightnessDim), 20, 100, into: colorMenu)
       dimBar.toolTip = L10n.t("通过 Gamma 曲线继续压暗，100% 为原始亮度。", "Software dimming via Gamma LUT.")
       dimBar.commit = { [weak dimBar] v in
         if !ColorEngine.shared.setDimming(d, v) { dimBar?.valueLabel.stringValue = L10n.t("失败", "Fail") }
+        dial.channel(d, 16).syncSoftware()
       }
       let warmBar = self.level(
         L10n.t("暖色温", "Warmth"), "thermometer.medium", Double(st.warmth), 0, 100, into: colorMenu)
@@ -548,6 +559,7 @@ extension Dial {
   @objc func resetSingleColor(_ sender: NSMenuItem) {
     guard let d = sender.representedObject as? UInt32 else { return }
     _ = ColorEngine.shared.reset(d)
+    channels.values.filter { $0.d == d }.forEach { $0.syncSoftware() }
   }
   private func addSystemAudioSlider(display d: UInt32) {
     guard let state = defaultOutputState() else {
@@ -875,6 +887,7 @@ final class MonitorChannel {
   var stamp = Date.distantPast
   var pending: Int?
   var active = false
+  var fallback = false
   var failures = 0
   var generation = 0
   init(_ display: UInt32, _ code: UInt8) {
@@ -883,7 +896,7 @@ final class MonitorChannel {
     identity = screenKey(display)
   }
   func syncFromHardware(_ value: Int, max maximum: Int) {
-    guard maximum > 0 else { return }
+    guard maximum > 0, !fallback else { return }
     last = (value, maximum)
     stamp = Date()
     failures = 0
@@ -900,6 +913,7 @@ final class MonitorChannel {
   func attach(_ b: Level) {
     slider = b
     b.isContinuous = false
+    if fallback { showFallback(b); return }
     b.toolTip = "DDC/CI · 松手写入，滚轮微调"
     if let cached = DDCCoordinator.shared.cachedEntry(d, identity, id), cached.stamp > stamp {
       last = (cached.value, cached.max)
@@ -913,13 +927,13 @@ final class MonitorChannel {
       self.refresh()
     }
     present()
-    if Date().timeIntervalSince(stamp) > Self.freshTTL {
-      failures = 0
+    if Date().timeIntervalSince(stamp) > Self.freshTTL && !active {
       refresh()
     }
   }
   func present() {
     guard let b = slider else { return }
+    if fallback { showFallback(b); return }
     if let (x, m) = last {
       b.isHidden = false
       b.isEnabled = true
@@ -937,7 +951,7 @@ final class MonitorChannel {
     }
   }
   func refresh() {
-    guard !active, CGDisplayIsOnline(d) != 0, screenKey(d) == identity,
+    guard !active, !fallback, !Hardware.onlineDuplicateKeys().contains(identity), CGDisplayIsOnline(d) != 0, screenKey(d) == identity,
       !builtin(d)
     else { return }
     active = true
@@ -971,16 +985,17 @@ final class MonitorChannel {
     } else {
       failures += 1
       stamp = .distantPast
+      if failures >= 3 && pending == nil { fallback = true }
     }
     present()
     if pending != nil {
       refresh()
       return
     }
-    guard result == nil, failures < 4 else { return }
+    guard result == nil, !fallback else { return }
     let token = generation
     let retry = Timer(timeInterval: 0.25 * Double(failures), repeats: false) { [weak self] _ in
-      guard let self, token == self.generation, self.slider != nil else { return }
+      guard let self, token == self.generation, !self.fallback else { return }
       self.refresh()
     }
     RunLoop.main.add(retry, forMode: .common)

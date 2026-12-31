@@ -4,15 +4,18 @@ import SwiftUI
 struct Memory: Codable {
   var width: Int, height: Int, pixels: Int, rate: Double
   var light: Float?, sound: Float?, tone: Int?
+  var softwareLight: Int?, softwareTone: Int?
   func merging(_ newer: Memory) -> Memory {
     var merged = newer
-    merged.light = newer.light ?? light
+    merged.light = newer.softwareLight == nil ? (newer.light ?? light) : nil
     merged.sound = newer.sound ?? sound
-    merged.tone = newer.tone ?? tone
+    merged.tone = newer.softwareTone == nil ? (newer.tone ?? tone) : nil
     return merged
   }
   var summary: String {
     var a = ["\(width) × \(height)", "\(Int(rate.rounded())) Hz"]
+    if let softwareLight { a.append(L10n.t("软件亮度", "Dimming") + " \(softwareLight)%") }
+    if let softwareTone { a.append(L10n.t("软件对比", "SW contrast") + " \(softwareTone)%") }
     if let light { a.append(L10n.t("亮度", "Bright") + " \(Int((light*100).rounded()))%") }
     if let tone { a.append(L10n.t("对比", "Contrast") + " \(tone)%") }
     if let sound { a.append(L10n.t("音量", "Vol") + " \(Int((sound*100).rounded()))%") }
@@ -163,11 +166,16 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate {
       guard !duplicates.contains(k), let m = CGDisplayCopyDisplayMode(d)
       else { continue }
       let local = builtin(d)
+      let softLight = !local && dial.channel(d, 16).usesSoftware
+      let softTone = !local && dial.channel(d, 18).usesSoftware
+      let state = ColorEngine.shared.state(for: d)
       result[k] = Memory(
         width: m.width, height: m.height, pixels: m.pixelWidth, rate: m.refreshRate,
-        light: local ? Hardware.light(d) : await getDDC(d, 16).map { Float($0) / 100 },
+        light: local ? Hardware.light(d) : softLight ? nil : await getDDC(d, 16).map { Float($0) / 100 },
         sound: local ? speaker() : await getDDC(d, 98).map { Float($0) / 100 },
-        tone: local ? ColorEngine.shared.state(for: d).contrast : await getDDC(d, 18))
+        tone: local ? state.contrast : softTone ? nil : await getDDC(d, 18),
+        softwareLight: softLight ? state.brightnessDim : nil,
+        softwareTone: softTone ? state.contrast : nil)
     }
     return result
   }
@@ -250,6 +258,7 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate {
       }
     }
     known = Set(screens().map(screenKey))
+    dial.probeExternalControls()
     let center = NSWorkspace.shared.notificationCenter
     for n in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
       observers.append(
@@ -366,6 +375,24 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate {
       status = "设备标识重复 · 暂停硬件控制"
       return
     }
+    if light && dial.channel(d, 16).usesSoftware {
+      dial.channel(d, 16).adjustDimming(delta)
+      return
+    }
+    if !light && dial.channel(d, 98).fallback {
+      if let cur = defaultOutputVolume() {
+        if delta > 0 && defaultOutputMute() == true { _ = defaultOutputMute(false) }
+        if let next = defaultOutputVolume(max(0, min(1, cur + Float(delta) / 100))) {
+          let pct = Int((next * 100).rounded())
+          let muted = defaultOutputMute() ?? false
+          if hud { LevelHUD.shared.display(d, light: false, value: muted ? 0 : pct, muted: muted) }
+          dial.syncLiveControls()
+          return
+        }
+      }
+      status = L10n.t("系统音量不可调", "System volume unavailable")
+      return
+    }
     let code: UInt8 = light ? 16 : 98
     DDCCoordinator.shared.enqueueAdjust(
       display: d, identity: identity, code: code, delta: delta,
@@ -408,6 +435,7 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate {
   func changed(_ now: Set<String>) {
     let added = now.subtracting(known)
     known = now
+    if !added.isEmpty { dial.probeExternalControls() }
     if reconnect && !added.isEmpty { schedule(added) }
   }
   func schedule(_ ids: Set<String>, retry: Bool = true) {
@@ -510,6 +538,9 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate {
           if !ColorEngine.shared.setContrast(d, x) { paramFailed.insert(k) }
         }
       } else {
+        if let value = v.softwareLight, !ColorEngine.shared.setDimming(d, value) { paramFailed.insert(k) }
+        if let value = v.softwareTone, !ColorEngine.shared.setContrast(d, value) { paramFailed.insert(k) }
+        dial.channels.values.filter { $0.d == d }.forEach { $0.syncSoftware() }
         for (code, n) in [
           (16, v.light.map { Int(($0 * 100).rounded()) }), (18, v.tone),
           (98, v.sound.map { Int(($0 * 100).rounded()) }),

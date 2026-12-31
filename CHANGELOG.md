@@ -1,9 +1,8 @@
-## ScreenDial 3.7.3
+## ScreenDial 3.8.0
 
-- 修复菜单展开后亮度、系统音量、静音图标和百分比有时停留在旧值的问题。现在无论菜单先构建还是先进入跟踪状态，都会启动实时同步。
-- 菜单关闭时释放计时器和音频监听。新增回归测试覆盖两种回调顺序和子菜单关闭。
-- 在 MacBook Air 内屏和内置扬声器上通过模拟系统媒体键验证。系统音量与外屏 DDC 音量仍是独立控制。
+- 按显示器分别检测亮度、对比度和屏幕音量。连续三轮 DDC 读取失败后，亮度与对比度改用软件曲线，隐藏不可用的屏幕音量，保留可调的系统音量。
+- 在「色彩与色域」中查看不可用的通道，或选择「重新检测硬件控制」。软件调光会影响 HDR 动态范围，100% 为原始值。
+- 预设独立保存软件亮度与对比度。REDMI G Pro 27U 提供独立的实验性局域网音量遥控，默认关闭，需手动输入 Bonjour 主机名。
+- 新增只读诊断命令 `ScreenDial --check-controls`。
 
-Apple Silicon · macOS 15+。临时签名，未经 Apple 公证。安装前请退出旧版。
-
-[MIT-No-Claude 2.0 草案](https://github.com/vlv-squid/ScreenDial/blob/v3.7.3/LICENSE) · 未经书面授权禁止使用 Claude 处理本软件。
+Apple Silicon · macOS 15+。临时签名，未经 Apple 公证。安装前请退出旧版。许可见 [MITNC-1.1](https://github.com/vlv-squid/ScreenDial/blob/v3.8.0/LICENSE)。

@@ -13,6 +13,23 @@ if CommandLine.arguments.contains("--diagnose") {
   print("HDR probe: \(ColorEngine.hdrSymbolProbe())")
   exit(0)
 }
+if CommandLine.arguments.contains("--check-controls") {
+  let deadline = Date().addingTimeInterval(10)
+  dial.probeExternalControls()
+  dial.menuNeedsUpdate(dial.menu)
+  while dial.channels.values.contains(where: { !$0.fallback && $0.last == nil }) && Date() < deadline {
+    RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+  }
+  for ch in dial.channels.values {
+    print("VCP", ch.id, ch.fallback ? (ch.usesSoftware ? "software" : "unavailable") : (ch.last == nil ? "pending" : "hardware"))
+  }
+  for item in dial.menu.items where !item.isHidden {
+    for case let slider as Level in item.view?.subviews ?? [] {
+      print(slider.caption?.stringValue ?? "", slider.valueLabel.stringValue, slider.isEnabled)
+    }
+  }
+  exit(dial.channels.values.contains { !$0.fallback && $0.last == nil } ? 1 : 0)
+}
 if CommandLine.arguments.contains("--check") {
   dial.menuNeedsUpdate(dial.menu)
   func flatten(_ menu: NSMenu) -> [NSMenuItem] {

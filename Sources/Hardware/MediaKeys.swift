@@ -257,6 +257,14 @@ final class MediaKeyMonitor {
         continue
       }
       let identity = screenKey(d)
+      if isBrightness && dial.channel(d, 16).usesSoftware {
+        dial.channel(d, 16).adjustDimming(delta)
+        continue
+      }
+      if !isBrightness && dial.channel(d, 98).fallback {
+        if Studio.shared.mediaMode != 2 { adjustSystemAudio(isMute: isMute, delta: delta, hudDisplay: d) }
+        continue
+      }
       if isMute {
         toggleExternalMute(display: d, identity: identity)
         continue
