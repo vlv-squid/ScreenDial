@@ -16,11 +16,22 @@ enum Hardware {
     if candidates.count == 1 && connected.count == 1 && candidates[0] == nil { return 0 }
     return nil
   }
+  static func isExternalProxyLocation(_ location: String?) -> Bool {
+    // On Mac mini HDMI/USB-C ports, DCPAVServiceProxy sometimes omits "Location".
+    // Exclude only explicitly "Embedded" nodes so external displays still match by identity.
+    guard let location else { return true }
+    return location != "Embedded"
+  }
   static func identity(_ dev: io_service_t) -> String? {
-    let options = IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents)
+    let parentOpts = IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents)
+    let childOpts = IOOptionBits(kIORegistryIterateRecursively)
+    let raw =
+      IORegistryEntrySearchCFProperty(
+        dev, kIOServicePlane, "DisplayAttributes" as CFString, nil, parentOpts)
+      ?? IORegistryEntrySearchCFProperty(
+        dev, kIOServicePlane, "DisplayAttributes" as CFString, nil, childOpts)
     guard
-      let attrs = IORegistryEntrySearchCFProperty(
-        dev, kIOServicePlane, "DisplayAttributes" as CFString, nil, options) as? [String: Any],
+      let attrs = raw as? [String: Any],
       let p = attrs["ProductAttributes"] as? [String: Any],
       let v = p["LegacyManufacturerID"] as? NSNumber, let m = p["ProductID"] as? NSNumber
     else { return nil }
@@ -63,23 +74,36 @@ enum Hardware {
     while true {
       let dev = IOIteratorNext(it)
       if dev == 0 { break }
-      if IORegistryEntryCreateCFProperty(dev, "Location" as CFString, nil, 0)?.takeRetainedValue()
-        as? String == "External"
-      {
+      let loc = IORegistryEntryCreateCFProperty(dev, "Location" as CFString, nil, 0)?
+        .takeRetainedValue() as? String
+      if isExternalProxyLocation(loc) {
         devices.append(dev)
       } else {
         IOObjectRelease(dev)
       }
     }
-    guard let i = match(screenKey(display), devices.map(identity), connected) else { return nil }
-    return unsafeBitCast(f, to: Create.self)(nil, devices[i])?.takeRetainedValue()
+    if let i = match(screenKey(display), devices.map(identity), connected) {
+      return unsafeBitCast(f, to: Create.self)(nil, devices[i])?.takeRetainedValue()
+    }
+    // Single-external-display fallback (common on Mac mini HDMI/USB-C topologies).
+    if connected.count == 1, connected.first == screenKey(display),
+      let createDefault = dlsym(io, "IOAVServiceCreate")
+    {
+      typealias CreateDefault = @convention(c) (CFAllocator?) -> Unmanaged<CFTypeRef>?
+      return unsafeBitCast(createDefault, to: CreateDefault.self)(nil)?.takeRetainedValue()
+    }
+    return nil
   }
   static func diagnoseLines() -> [String] {
     let displays = onlineDisplays()
     let dupes = onlineDuplicateKeys(displays)
     let external = displays.filter { !builtin($0) }
     var it: io_iterator_t = 0
-    var proxyCount = 0
+    var totalProxies = 0
+    var externalProxies = 0
+    var missingLocProxies = 0
+    var embeddedProxies = 0
+    var withIdentity = 0
     var matchedProxies = 0
     var proxyKeys = [String?]()
     if IOServiceGetMatchingServices(0, IOServiceMatching("DCPAVServiceProxy"), &it) == 0 {
@@ -88,21 +112,29 @@ enum Hardware {
         let dev = IOIteratorNext(it)
         if dev == 0 { break }
         defer { IOObjectRelease(dev) }
-        if IORegistryEntryCreateCFProperty(dev, "Location" as CFString, nil, 0)?
-          .takeRetainedValue() as? String == "External"
-        {
-          proxyCount += 1
-          proxyKeys.append(identity(dev))
+        totalProxies += 1
+        let loc = IORegistryEntryCreateCFProperty(dev, "Location" as CFString, nil, 0)?
+          .takeRetainedValue() as? String
+        if loc == "Embedded" {
+          embeddedProxies += 1
+          continue
         }
+        if loc == nil { missingLocProxies += 1 } else { externalProxies += 1 }
+        let id = identity(dev)
+        if id != nil { withIdentity += 1 }
+        proxyKeys.append(id)
       }
     }
     let connectedKeys = external.map(screenKey)
     for d in external {
       if match(screenKey(d), proxyKeys, connectedKeys) != nil { matchedProxies += 1 }
     }
+    let hasDefaultAV = io.flatMap { dlsym($0, "IOAVServiceCreate") } != nil
+    let outInfo = defaultOutputDiagnose()
     return [
       "Online displays: \(displays.count) (external: \(external.count), duplicate keys: \(dupes.count))",
-      "DCPAVServiceProxy external nodes: \(proxyCount), uniquely matched: \(matchedProxies)",
+      "DCPAVServiceProxy: total=\(totalProxies) external=\(externalProxies) noLoc=\(missingLocProxies) embedded=\(embeddedProxies) id=\(withIdentity) matched=\(matchedProxies)",
+      "IOAVServiceCreate fallback: \(hasDefaultAV ? "available" : "missing") | Audio: \(outInfo)",
     ]
   }
   static func ddc(_ s: CFTypeRef, _ code: UInt8, _ value: Int? = nil) -> (Int, Int)? {
@@ -112,19 +144,32 @@ enum Hardware {
     if let v = value { buf = [0x84, 3, code, UInt8(v >> 8), UInt8(v & 255)] }
     buf.append(buf.reduce(0x6e ^ 0x51, ^))
     let n = UInt32(buf.count)
-    let a = unsafeBitCast(w, to: Transfer.self)(s, 0x37, 0x51, &buf, n)
-    if a != 0 { return nil }
-    usleep(80000)
-    if let v = value { return (v, 0) }
-    var b = [UInt8](repeating: 0, count: 11)
-    let e = unsafeBitCast(r, to: Transfer.self)(s, 0x37, 0, &b, 11)
-    if CommandLine.arguments.contains("--probe") { print(code, a, e, b) }
-    guard e == 0, b[0] == 0x6e, b[1] == 0x88, b[2] == 2, b[3] == 0, b[4] == code,
-      b.reduce(0x50, ^) == 0
-    else { return nil }
-    let m = Int(b[6]) * 256 + Int(b[7])
-    let v = Int(b[8]) * 256 + Int(b[9])
-    return m > 0 && v <= m ? (v, m) : nil
+    let writeFn = unsafeBitCast(w, to: Transfer.self)
+    let readFn = unsafeBitCast(r, to: Transfer.self)
+    for attempt in 0..<2 {
+      let a = writeFn(s, 0x37, 0x51, &buf, n)
+      if a != 0 {
+        if attempt == 0 {
+          usleep(40000)
+          continue
+        }
+        return nil
+      }
+      usleep(attempt == 0 ? 80000 : 100000)
+      if let v = value { return (v, 0) }
+      var b = [UInt8](repeating: 0, count: 11)
+      let e = readFn(s, 0x37, 0, &b, 11)
+      if CommandLine.arguments.contains("--probe") { print(code, attempt, a, e, b) }
+      if e == 0, b[0] == 0x6e, b[1] == 0x88, b[2] == 2, b[3] == 0, b[4] == code,
+        b.reduce(0x50, ^) == 0
+      {
+        let m = Int(b[6]) * 256 + Int(b[7])
+        let v = Int(b[8]) * 256 + Int(b[9])
+        if m > 0 && v <= m { return (v, m) }
+      }
+      if attempt == 0 { usleep(40000) }
+    }
+    return nil
   }
   static func light(_ d: UInt32, _ v: Float? = nil) -> Float? {
     guard let ds, let f = dlsym(ds, "DisplayServicesGetBrightness"),
@@ -199,6 +244,83 @@ private final class SpeakerCache: @unchecked Sendable {
     }
     return nil
   }
+}
+func defaultOutputDeviceID() -> AudioObjectID? {
+  var addr = AudioObjectPropertyAddress(
+    mSelector: kAudioHardwarePropertyDefaultOutputDevice,
+    mScope: kAudioObjectPropertyScopeGlobal,
+    mElement: kAudioObjectPropertyElementMain
+  )
+  var id: AudioObjectID = 0
+  var size = UInt32(MemoryLayout<AudioObjectID>.size)
+  guard AudioObjectGetPropertyData(
+    AudioObjectID(kAudioObjectSystemObject), &addr, 0, nil, &size, &id) == 0,
+    id != kAudioObjectUnknown
+  else { return nil }
+  return id
+}
+func defaultOutputDiagnose() -> String {
+  guard let id = defaultOutputDeviceID() else { return "unavailable" }
+  var t: UInt32 = 0
+  var size: UInt32 = 4
+  var addr = AudioObjectPropertyAddress(
+    mSelector: kAudioDevicePropertyTransportType,
+    mScope: kAudioObjectPropertyScopeGlobal,
+    mElement: kAudioObjectPropertyElementMain
+  )
+  _ = AudioObjectGetPropertyData(id, &addr, 0, nil, &size, &t)
+  let settable = defaultOutputVolume() != nil
+  return String(format: "transport=0x%08X volSettable=%@", t, settable ? "yes" : "no")
+}
+func defaultOutputVolume(_ set: Float? = nil) -> Float? {
+  guard let id = defaultOutputDeviceID() else { return nil }
+  let size = UInt32(MemoryLayout<Float>.size)
+  for element in [UInt32(kAudioObjectPropertyElementMain), 1, 2] {
+    var addr = AudioObjectPropertyAddress(
+      mSelector: kAudioDevicePropertyVolumeScalar,
+      mScope: kAudioDevicePropertyScopeOutput,
+      mElement: element
+    )
+    var writable: DarwinBoolean = false
+    guard AudioObjectIsPropertySettable(id, &addr, &writable) == 0, writable.boolValue else {
+      continue
+    }
+    if var v = set {
+      let clamped = max(0, min(1, v))
+      v = clamped
+      if AudioObjectSetPropertyData(id, &addr, 0, nil, size, &v) != 0 { return nil }
+      if element == 1 {
+        // Mirror left channel onto right channel when master control is absent.
+        addr.mElement = 2
+        _ = AudioObjectSetPropertyData(id, &addr, 0, nil, size, &v)
+        addr.mElement = 1
+      }
+    }
+    var x: Float = 0
+    var outSize = size
+    if AudioObjectGetPropertyData(id, &addr, 0, nil, &outSize, &x) == 0 { return x }
+  }
+  return nil
+}
+func defaultOutputMute(_ set: Bool? = nil) -> Bool? {
+  guard let id = defaultOutputDeviceID() else { return nil }
+  var addr = AudioObjectPropertyAddress(
+    mSelector: kAudioDevicePropertyMute,
+    mScope: kAudioDevicePropertyScopeOutput,
+    mElement: kAudioObjectPropertyElementMain
+  )
+  var writable: DarwinBoolean = false
+  guard AudioObjectIsPropertySettable(id, &addr, &writable) == 0, writable.boolValue else {
+    return nil
+  }
+  let size = UInt32(MemoryLayout<UInt32>.size)
+  if let set {
+    var v: UInt32 = set ? 1 : 0
+    if AudioObjectSetPropertyData(id, &addr, 0, nil, size, &v) != 0 { return nil }
+  }
+  var cur: UInt32 = 0
+  var outSize = size
+  return AudioObjectGetPropertyData(id, &addr, 0, nil, &outSize, &cur) == 0 ? (cur != 0) : nil
 }
 func speaker(_ set: Float? = nil) -> Float? {
   func access(_ id: UInt32, _ set: Float?) -> Float? {
@@ -394,7 +516,7 @@ extension Dial {
           }
         }
       }
-      if ColorEngine.shared.state(for: d).contrast != 100 || Curve(d) != nil {
+      if ColorEngine.shared.state(for: d).contrast != 100 || CGDisplayGammaTableCapacity(d) > 1 {
         let b = level(
           L10n.t("软件对比度", "Contrast"), "circle.lefthalf.filled",
           Double(ColorEngine.shared.state(for: d).contrast), 70, 130)

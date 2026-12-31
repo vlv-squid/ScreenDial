@@ -73,6 +73,8 @@ final class MediaKeyMonitor {
   static let shared = MediaKeyMonitor()
   private var tap: CFMachPort?
   private var source: CFRunLoopSource?
+  private var retryTimer: Timer?
+  private var wakeObserver: NSObjectProtocol?
   private var interceptedDown = Set<Int>()
   private var savedVolume = [String: Int]()
   private var mutedKeys = Set<String>()
@@ -83,7 +85,13 @@ final class MediaKeyMonitor {
   }
   var isActive: Bool { tap != nil }
   static func hasPermission() -> Bool {
-    AXIsProcessTrusted() || CGPreflightListenEventAccess()
+    // Active CGEvent.tapCreate(options: .defaultTap) requires Accessibility trust.
+    AXIsProcessTrusted()
+  }
+  static func requestPermission() {
+    let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+    let trusted = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+    if !trusted { openPermissionSettings() }
   }
   static func openPermissionSettings() {
     if let url = URL(
@@ -92,8 +100,55 @@ final class MediaKeyMonitor {
       NSWorkspace.shared.open(url)
     }
   }
+  func refreshStatusText() {
+    if !enabled {
+      Studio.shared.mediaStatus = L10n.t("未启用原生功能键", "Media keys inactive")
+    } else if tap != nil {
+      Studio.shared.mediaStatus = L10n.t("已启用原生亮度/音量键接管", "Media key capture active")
+    } else if !Self.hasPermission() {
+      Studio.shared.mediaStatus = L10n.t(
+        "需要「辅助功能」权限（授权后自动启用）",
+        "Accessibility permission required (auto-enables once granted)")
+    } else {
+      Studio.shared.mediaStatus = L10n.t("等待权限或重启监听", "Waiting to start event tap")
+    }
+  }
+  private func startRetryTimer() {
+    guard retryTimer == nil, enabled, tap == nil else { return }
+    let t = Timer(timeInterval: 2.0, repeats: true) { [weak self] _ in
+      guard let self, self.enabled, self.tap == nil else {
+        self?.stopRetryTimer()
+        return
+      }
+      if Self.hasPermission() { _ = self.start() }
+    }
+    RunLoop.main.add(t, forMode: .common)
+    retryTimer = t
+  }
+  private func stopRetryTimer() {
+    retryTimer?.invalidate()
+    retryTimer = nil
+  }
+  private func installWakeObserverIfNeeded() {
+    guard wakeObserver == nil else { return }
+    wakeObserver = NSWorkspace.shared.notificationCenter.addObserver(
+      forName: NSWorkspace.didWakeNotification, object: nil, queue: .main
+    ) { [weak self] _ in
+      guard let self, self.enabled else { return }
+      if let port = self.tap {
+        CGEvent.tapEnable(tap: port, enable: true)
+      } else {
+        _ = self.start()
+      }
+    }
+  }
   @discardableResult func start() -> Bool {
-    if tap != nil { return true }
+    installWakeObserverIfNeeded()
+    if tap != nil {
+      stopRetryTimer()
+      refreshStatusText()
+      return true
+    }
     let mask = CGEventMask(1 << 14)  // NX_SYSDEFINED
     let refcon = Unmanaged.passUnretained(self).toOpaque()
     guard
@@ -110,18 +165,21 @@ final class MediaKeyMonitor {
         userInfo: refcon
       )
     else {
-      Studio.shared.mediaStatus = "需要「辅助功能」权限以接管原生功能键"
+      refreshStatusText()
+      startRetryTimer()
       return false
     }
+    stopRetryTimer()
     let src = CFMachPortCreateRunLoopSource(kCFAllocatorDefault, port, 0)
     tap = port
     source = src
     if let src { CFRunLoopAddSource(CFRunLoopGetMain(), src, .commonModes) }
     CGEvent.tapEnable(tap: port, enable: true)
-    Studio.shared.mediaStatus = "已启用原生亮度/音量键接管"
+    refreshStatusText()
     return true
   }
   func stop() {
+    stopRetryTimer()
     interceptedDown.removeAll()
     if let src = source {
       CFRunLoopRemoveSource(CFRunLoopGetMain(), src, .commonModes)
@@ -132,7 +190,7 @@ final class MediaKeyMonitor {
       CFMachPortInvalidate(port)
       tap = nil
     }
-    Studio.shared.mediaStatus = enabled ? "等待权限或重启监听" : "未启用原生功能键"
+    refreshStatusText()
   }
   private func handle(type: CGEventType, event: CGEvent) -> Unmanaged<CGEvent>? {
     if type == .tapDisabledByTimeout || type == .tapDisabledByUserInput {
@@ -179,6 +237,10 @@ final class MediaKeyMonitor {
     let isBrightness = (kind == .brightnessUp || kind == .brightnessDown)
     let isMute = (kind == .mute)
     let delta = (kind == .brightnessUp || kind == .soundUp) ? step : -step
+    // In Sync mode (mode == 2), keep macOS system output volume/mute synced alongside external DDC speakers.
+    if !isBrightness && Studio.shared.mediaMode == 2 {
+      adjustSystemAudio(isMute: isMute, delta: delta, hudDisplay: targets.first)
+    }
     for d in targets {
       if builtin(d) {
         if isBrightness {
@@ -187,7 +249,7 @@ final class MediaKeyMonitor {
             if Hardware.light(d, v) != nil {
               let pct = Int((v * 100).rounded())
               if Studio.shared.hud { LevelHUD.shared.display(d, light: true, value: pct) }
-              Studio.shared.status = "内建亮度 · \(pct)%"
+              Studio.shared.status = L10n.t("内建亮度", "Built-in Brightness") + " · \(pct)%"
             }
           }
         }
@@ -204,16 +266,41 @@ final class MediaKeyMonitor {
         display: d, identity: identity, code: code, delta: delta,
         onOptimistic: { pct in
           if Studio.shared.hud { LevelHUD.shared.display(d, light: isBrightness, value: pct) }
-          Studio.shared.status = "外接" + (isBrightness ? "亮度" : "音量") + " · \(pct)%"
-        },
-        onComplete: { actual in
-          if Studio.shared.hud, let actual {
-            LevelHUD.shared.display(d, light: isBrightness, value: actual)
-          }
           Studio.shared.status =
-            "外接" + (isBrightness ? "亮度" : "音量") + (actual.map { " · \($0)%" } ?? "调整失败")
+            L10n.t("外接", "External ") + (isBrightness ? L10n.t("亮度", "Brightness") : L10n.t("音量", "Volume")) + " · \(pct)%"
+        },
+        onComplete: { [weak self] actual in
+          if let actual {
+            if Studio.shared.hud { LevelHUD.shared.display(d, light: isBrightness, value: actual) }
+            Studio.shared.status =
+              L10n.t("外接", "External ") + (isBrightness ? L10n.t("亮度", "Brightness") : L10n.t("音量", "Volume")) + " · \(actual)%"
+          } else if !isBrightness && Studio.shared.mediaMode != 2 {
+            // Fall back to system default output on monitors/Mac mini HDMI links without DDC 0x62 audio.
+            self?.adjustSystemAudio(isMute: false, delta: delta, hudDisplay: d)
+          } else {
+            Studio.shared.status =
+              L10n.t("外接", "External ") + (isBrightness ? L10n.t("亮度调整失败", "brightness failed") : L10n.t("音量调整失败", "volume failed"))
+          }
         }
       )
+    }
+  }
+  @MainActor private func adjustSystemAudio(isMute: Bool, delta: Int, hudDisplay: UInt32?) {
+    if isMute {
+      let cur = defaultOutputMute() ?? false
+      if let next = defaultOutputMute(!cur) {
+        let pct = next ? 0 : Int(((defaultOutputVolume() ?? 0) * 100).rounded())
+        if Studio.shared.hud, let d = hudDisplay { LevelHUD.shared.display(d, light: false, value: pct) }
+        Studio.shared.status = next ? L10n.t("系统音量 · 已静音", "System Audio · Muted") : L10n.t("系统音量 · \(pct)%", "System Audio · \(pct)%")
+      }
+      return
+    }
+    guard let cur = defaultOutputVolume() else { return }
+    let next = max(0, min(1, cur + Float(delta) / 100))
+    if let actual = defaultOutputVolume(next) {
+      let pct = Int((actual * 100).rounded())
+      if Studio.shared.hud, let d = hudDisplay { LevelHUD.shared.display(d, light: false, value: pct) }
+      Studio.shared.status = L10n.t("系统音量 · \(pct)%", "System Audio · \(pct)%")
     }
   }
   @MainActor private func toggleExternalMute(display d: UInt32, identity: String) {
@@ -225,10 +312,12 @@ final class MediaKeyMonitor {
       mutedKeys.remove(identity)
       Task { @MainActor in
         let actual = await getDDC(d, 98, restore)
-        if Studio.shared.hud, let actual {
-          LevelHUD.shared.display(d, light: false, value: actual)
+        if let actual {
+          if Studio.shared.hud { LevelHUD.shared.display(d, light: false, value: actual) }
+          Studio.shared.status = L10n.t("外接音量 · \(actual)%", "External Volume · \(actual)%")
+        } else {
+          self.adjustSystemAudio(isMute: true, delta: 0, hudDisplay: d)
         }
-        Studio.shared.status = actual.map { "外接音量 · \($0)%" } ?? "取消静音失败"
       }
     } else {
       if let current = cached, current > 0 { savedVolume[identity] = current }
@@ -238,10 +327,13 @@ final class MediaKeyMonitor {
           self.savedVolume[identity] = cur
         }
         let actual = await getDDC(d, 98, 0)
-        if Studio.shared.hud, let actual {
-          LevelHUD.shared.display(d, light: false, value: actual)
+        if actual == 0 {
+          if Studio.shared.hud { LevelHUD.shared.display(d, light: false, value: 0) }
+          Studio.shared.status = L10n.t("外接音量 · 已静音", "External Volume · Muted")
+        } else {
+          self.mutedKeys.remove(identity)
+          self.adjustSystemAudio(isMute: true, delta: 0, hudDisplay: d)
         }
-        Studio.shared.status = actual == 0 ? "外接音量 · 已静音" : "静音失败"
       }
     }
   }

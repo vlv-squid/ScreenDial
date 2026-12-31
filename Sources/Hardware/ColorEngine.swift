@@ -262,8 +262,8 @@ final class ColorEngine: ObservableObject {
     ddcColorCaps = ddcColorCaps.filter { online.contains($0.key) }
   }
 
-  // Read-only probe for private HDR toggle symbols across macOS releases (never calls unverified setters).
-  static func hdrSymbolProbe() -> String {
+  // Cached once per launch (avoids repeated dlopen on SwiftUI redraws).
+  private static let cachedHDRProbe: String = {
     let candidates: [(String, UnsafeMutableRawPointer?, String)] = [
       ("DisplayServices", Hardware.ds, "DisplayServicesSetHDR"),
       ("DisplayServices", Hardware.ds, "DisplayServicesGetHDR"),
@@ -276,7 +276,8 @@ final class ColorEngine: ObservableObject {
       return "\(lib).\(sym)"
     }
     return found.isEmpty ? "未探测到可用私有 HDR 控制符号（保留只读检测）" : "探测到符号：" + found.joined(separator: ", ")
-  }
+  }()
+  static func hdrSymbolProbe() -> String { cachedHDRProbe }
 
   // Read-only DDC color VCP capability probe for external displays.
   func probeDDCColor(display d: UInt32) {
@@ -352,14 +353,19 @@ final class ColorEngine: ObservableObject {
     }
   }
 
-  // Public ColorSync ICC profile enumeration filtered strictly to display RGB color spaces.
+  // Cached ICC enumeration keyed by ColorSync directory mtimes (zero repeated disk parsing).
+  private static var profileCache: [Bool: (sig: [Date?], items: [ColorProfileInfo])] = [:]
   static func installedProfiles(displayOnly: Bool = true) -> [ColorProfileInfo] {
-    var list = [ColorProfileInfo]()
     let dirs = [
       "/System/Library/ColorSync/Profiles",
       "/Library/ColorSync/Profiles",
       NSHomeDirectory() + "/Library/ColorSync/Profiles",
     ]
+    let sig = dirs.map {
+      (try? FileManager.default.attributesOfItem(atPath: $0)[.modificationDate]) as? Date
+    }
+    if let cached = profileCache[displayOnly], cached.sig == sig { return cached.items }
+    var list = [ColorProfileInfo]()
     var seen = Set<String>()
     for dir in dirs {
       let url = URL(fileURLWithPath: dir)
@@ -387,10 +393,12 @@ final class ColorEngine: ObservableObject {
             priority: meta.priority))
       }
     }
-    return list.sorted {
+    let sorted = list.sorted {
       if $0.priority != $1.priority { return $0.priority < $1.priority }
       return $0.shortLabel.localizedCaseInsensitiveCompare($1.shortLabel) == .orderedAscending
     }
+    profileCache[displayOnly] = (sig, sorted)
+    return sorted
   }
 
   static func activeProfileName(display d: UInt32) -> String {

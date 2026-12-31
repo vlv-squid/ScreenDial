@@ -153,12 +153,15 @@ print("PASS: universal HiDPI derivation (verified + 4K + ultrawide + reject inva
 
 // Read-only diagnostics output stays populated and privacy-safe (no raw display keys)
 let diag = Hardware.diagnoseLines()
-precondition(diag.count == 2 && diag.allSatisfy { !$0.isEmpty })
+precondition(diag.count == 3 && diag.allSatisfy { !$0.isEmpty })
 for d in Hardware.onlineDisplays() {
   let k = screenKey(d)
   if !k.isEmpty && k != "0-0-0" { precondition(!diag.joined(separator: "\n").contains(k)) }
 }
-print("PASS: privacy-safe diagnostics summary")
+precondition(Hardware.isExternalProxyLocation("External"))
+precondition(Hardware.isExternalProxyLocation(nil))
+precondition(!Hardware.isExternalProxyLocation("Embedded"))
+print("PASS: privacy-safe diagnostics summary & Mac mini proxy filter")
 
 // Unified ColorEngine math, clamping, HDR summary, and read-only ColorSync enumeration
 let linear = Curve(r: [0.0, 0.5, 1.0], g: [0.0, 0.5, 1.0], b: [0.0, 0.5, 1.0])

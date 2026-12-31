@@ -244,7 +244,9 @@ final class Studio: NSObject, ObservableObject {
         }
       }
     }
-    binding = keys ? "已注册 \(hotkeys.count) / 8 组快捷键" : "已关闭全局快捷键"
+    binding = keys
+      ? L10n.t("已注册 \(hotkeys.count) / 8 组快捷键", "Registered \(hotkeys.count) / 8 shortcuts")
+      : L10n.t("已关闭全局快捷键", "Global shortcuts disabled")
   }
   func press(_ i: Int) {
     Task { @MainActor in await handle(i) }
@@ -300,8 +302,20 @@ final class Studio: NSObject, ObservableObject {
       },
       onComplete: { [weak self] actual in
         guard let self else { return }
-        if self.hud, let actual { LevelHUD.shared.display(d, light: light, value: actual) }
-        self.status = "外接" + (light ? "亮度" : "音量") + (actual.map { " · \($0)%" } ?? "调整失败")
+        if let actual {
+          if self.hud { LevelHUD.shared.display(d, light: light, value: actual) }
+          self.status =
+            L10n.t("外接", "External ") + (light ? L10n.t("亮度", "Brightness") : L10n.t("音量", "Volume")) + " · \(actual)%"
+        } else if !light, let cur = defaultOutputVolume(),
+          let next = defaultOutputVolume(max(0, min(1, cur + Float(delta) / 100)))
+        {
+          let pct = Int((next * 100).rounded())
+          if self.hud { LevelHUD.shared.display(d, light: false, value: pct) }
+          self.status = L10n.t("系统音量 · \(pct)%", "System Audio · \(pct)%")
+        } else {
+          self.status =
+            L10n.t("外接", "External ") + (light ? L10n.t("亮度调整失败", "brightness failed") : L10n.t("音量调整失败", "volume failed"))
+        }
       }
     )
   }
@@ -544,6 +558,10 @@ struct Preferences: View {
           Spacer(minLength: 0)
           Button {
             L10n.toggle()
+            MediaKeyMonitor.shared.refreshStatusText()
+            model.binding = model.keys
+              ? L10n.t("已注册 \(model.hotkeys.count) / 8 组快捷键", "Registered \(model.hotkeys.count) / 8 shortcuts")
+              : L10n.t("已关闭全局快捷键", "Global shortcuts disabled")
           } label: {
             Text(l10n.resolvedIsEnglish ? "中" : "EN")
               .font(.system(size: 11, weight: .semibold))
@@ -860,10 +878,17 @@ struct Preferences: View {
               .font(.caption).foregroundStyle(.secondary)
             Spacer()
             if !MediaKeyMonitor.hasPermission() {
-              Button(L10n.t("授权辅助功能…", "Grant Accessibility…")) { MediaKeyMonitor.openPermissionSettings() }
-                .controlSize(.small)
+              Button(L10n.t("授权辅助功能…", "Grant Accessibility…")) {
+                MediaKeyMonitor.requestPermission()
+              }
+              .buttonStyle(.borderedProminent)
+              .controlSize(.small)
             }
           }
+          Text(L10n.t(
+            "Mac mini 无内建屏：开启上方开关并授予「辅助功能」权限后，F1/F2/F10–F12 可直控外屏（DDC 不支持音量时自动回退系统默认输出）。",
+            "Mac mini tip: enable this switch and grant Accessibility so F1/F2/F10–F12 control external displays (volume falls back to system output if DDC 0x62 is unsupported)."
+          )).font(.caption2).foregroundStyle(.secondary)
         }.padding(8)
       }
       VStack(alignment: .leading, spacing: 9) {
@@ -1039,7 +1064,15 @@ struct Preferences: View {
           ForEach(AppLanguage.allCases) { lang in
             Text(lang.label).tag(lang)
           }
-        }.pickerStyle(.segmented).padding(8)
+        }
+        .pickerStyle(.segmented)
+        .onChange(of: l10n.language) {
+          MediaKeyMonitor.shared.refreshStatusText()
+          model.binding = model.keys
+            ? L10n.t("已注册 \(model.hotkeys.count) / 8 组快捷键", "Registered \(model.hotkeys.count) / 8 shortcuts")
+            : L10n.t("已关闭全局快捷键", "Global shortcuts disabled")
+        }
+        .padding(8)
       }
       GroupBox {
         VStack(alignment: .leading, spacing: 8) {
