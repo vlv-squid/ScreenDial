@@ -13,9 +13,9 @@ struct Memory: Codable {
   }
   var summary: String {
     var a = ["\(width) × \(height)", "\(Int(rate.rounded())) Hz"]
-    if let light { a.append("亮度 \(Int((light*100).rounded()))%") }
-    if let tone { a.append("对比 \(tone)%") }
-    if let sound { a.append("音量 \(Int((sound*100).rounded()))%") }
+    if let light { a.append(L10n.t("亮度", "Bright") + " \(Int((light*100).rounded()))%") }
+    if let tone { a.append(L10n.t("对比", "Contrast") + " \(tone)%") }
+    if let sound { a.append(L10n.t("音量", "Vol") + " \(Int((sound*100).rounded()))%") }
     return a.joined(separator: "  ·  ")
   }
   func matches(_ m: CGDisplayMode) -> Bool {
@@ -24,7 +24,7 @@ struct Memory: Codable {
   }
 }
 typealias SceneMap = [String: Memory]
-let names = ["办公", "阅读", "影音"]
+var names: [String] { [L10n.t("办公", "Office"), L10n.t("阅读", "Reading"), L10n.t("影音", "Cinema")] }
 let glyphs = ["desktopcomputer", "book", "film"]
 func screenKey(_ d: UInt32) -> String {
   "\(CGDisplayVendorNumber(d))-\(CGDisplayModelNumber(d))-\(CGDisplaySerialNumber(d))"
@@ -432,12 +432,17 @@ final class Studio: NSObject, ObservableObject {
   @objc func show() {
     if window == nil {
       let w = NSWindow(
-        contentViewController: NSHostingController(rootView: Preferences(model: self)))
-      w.styleMask = [.titled, .closable, .miniaturizable, .fullSizeContentView]
+        contentRect: NSRect(x: 0, y: 0, width: 820, height: 620),
+        styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
+        backing: .buffered, defer: false)
+      w.contentViewController = NSHostingController(rootView: Preferences(model: self))
+      w.setContentSize(NSSize(width: 820, height: 620))
       w.titlebarAppearsTransparent = true
       w.titleVisibility = .hidden
+      w.isMovableByWindowBackground = true
       w.isReleasedWhenClosed = false
-      w.title = "ScreenDial 设置"
+      w.backgroundColor = .windowBackgroundColor
+      w.title = L10n.t("ScreenDial 设置", "ScreenDial Settings")
       w.center()
       window = w
     }
@@ -465,446 +470,614 @@ struct Preferences: View {
   @ObservedObject var model: Studio
   @ObservedObject var updater = Updater.shared
   @ObservedObject var color = ColorEngine.shared
-  let titles = ["配置预设", "显示器", "键盘快捷键", "自动恢复", "软件更新", "诊断与关于"]
+  @ObservedObject var l10n = L10n.shared
+  var titles: [String] {
+    [
+      L10n.t("配置预设", "Presets"),
+      L10n.t("显示器", "Displays"),
+      L10n.t("键盘快捷键", "Shortcuts"),
+      L10n.t("自动恢复", "Recovery"),
+      L10n.t("软件更新", "Updates"),
+      L10n.t("诊断与关于", "Diagnostics & About"),
+    ]
+  }
   let icons = [
     "square.grid.2x2", "display.2", "keyboard", "arrow.triangle.2.circlepath",
     "arrow.down.circle", "stethoscope",
   ]
   var body: some View {
     HStack(spacing: 0) {
-      VStack(alignment: .leading, spacing: 6) {
-        HStack(spacing: 9) {
+      // Full-height sidebar (flush edge-to-edge, zero bottom gap)
+      VStack(alignment: .leading, spacing: 0) {
+        HStack(spacing: 10) {
           if let appIcon = NSApp.applicationIconImage {
-            Image(nsImage: appIcon).resizable().frame(width: 28, height: 28)
+            Image(nsImage: appIcon).resizable().frame(width: 26, height: 26)
           }
           Text("ScreenDial").font(.headline)
-        }.padding(.bottom, 14)
-        ForEach(0..<6, id: \.self) { i in
-          Button {
-            model.page = i
-            if i == 1 && model.iccProfiles.isEmpty {
-              model.iccProfiles = ColorEngine.installedProfiles(displayOnly: true)
-            }
-            if i == 5 {
-              model.diagLines = Hardware.diagnoseLines()
-              model.copiedDiag = false
-            }
-          } label: {
-            Label(titles[i], systemImage: icons[i]).frame(maxWidth: .infinity, alignment: .leading)
-              .padding(10).background(
-                model.page == i ? Color.accentColor.opacity(0.16) : Color.clear,
-                in: RoundedRectangle(cornerRadius: 9))
-          }.buttonStyle(.plain)
         }
-        Spacer()
-        Text(
-          "ScreenDial   "
-            + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.3")
-        ).font(.caption).foregroundStyle(.secondary)
-      }.padding(16).padding(.top, 32).frame(width: 174).background(.regularMaterial)
+        .padding(.horizontal, 18)
+        .padding(.top, 46)
+        .padding(.bottom, 18)
+
+        VStack(spacing: 4) {
+          ForEach(0..<6, id: \.self) { i in
+            Button {
+              model.page = i
+              if i == 1 && model.iccProfiles.isEmpty {
+                model.iccProfiles = ColorEngine.installedProfiles(displayOnly: true)
+              }
+              if i == 5 {
+                model.diagLines = Hardware.diagnoseLines()
+                model.copiedDiag = false
+              }
+            } label: {
+              HStack(spacing: 10) {
+                Image(systemName: icons[i])
+                  .font(.system(size: 13.5, weight: model.page == i ? .semibold : .regular))
+                  .foregroundStyle(model.page == i ? Color.accentColor : .secondary)
+                  .frame(width: 18, alignment: .center)
+                Text(titles[i])
+                  .font(.system(size: 13, weight: model.page == i ? .medium : .regular))
+                  .foregroundStyle(model.page == i ? Color.primary : Color.primary.opacity(0.86))
+                  .lineLimit(1)
+                Spacer(minLength: 0)
+              }
+              .padding(.horizontal, 10)
+              .padding(.vertical, 8)
+              .background(
+                model.page == i ? Color.accentColor.opacity(0.16) : Color.clear,
+                in: RoundedRectangle(cornerRadius: 8))
+            }
+            .buttonStyle(.plain)
+          }
+        }
+        .padding(.horizontal, 12)
+
+        Spacer(minLength: 0)
+
+        Divider().opacity(0.5)
+        HStack(spacing: 8) {
+          Text("ScreenDial \(UpdaterCore.currentVersion())")
+            .font(.caption)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+          Spacer(minLength: 0)
+          Button {
+            L10n.toggle()
+          } label: {
+            Text(l10n.resolvedIsEnglish ? "中" : "EN")
+              .font(.system(size: 11, weight: .semibold))
+              .padding(.horizontal, 7)
+              .padding(.vertical, 3)
+              .background(Color.primary.opacity(0.08), in: RoundedRectangle(cornerRadius: 5))
+          }
+          .buttonStyle(.plain)
+          .help(L10n.t("切换为 English", "Switch to 简体中文"))
+        }
+        .padding(.horizontal, 18)
+        .frame(height: 44)
+      }
+      .frame(width: 204)
+      .frame(maxHeight: .infinity, alignment: .topLeading)
+      .background(.regularMaterial)
+
       Divider()
-      VStack(alignment: .leading, spacing: 14) {
-        Text(titles[model.page]).font(.title2.bold())
-        if model.page == 0 {
-          Text("保存当前连接的屏幕参数。未连接的屏幕保留原记录。").foregroundStyle(.secondary)
-          ForEach(0..<3, id: \.self) { i in
-            GroupBox {
-              VStack(alignment: .leading, spacing: 7) {
-                HStack {
-                  Label(names[i], systemImage: glyphs[i]).font(.headline).foregroundStyle(
-                    Color.accentColor)
-                  Spacer()
-                  Button("保存当前") { model.store(i) }
-                  Button("应用") { model.apply(i) }.buttonStyle(.borderedProminent)
-                }
-                ForEach(model.scenes[i].keys.sorted(), id: \.self) { k in
-                  Label(
-                    model.scenes[i][k]?.summary ?? "",
-                    systemImage: k.hasPrefix("1552-") ? "laptopcomputer" : "display"
-                  ).font(.system(size: 12).monospacedDigit())
-                }
-              }.padding(6)
-            }
+
+      // Full-height detail pane aligned to sidebar header & footer baselines
+      VStack(alignment: .leading, spacing: 0) {
+        Text(titles[model.page])
+          .font(.title2.bold())
+          .padding(.horizontal, 28)
+          .padding(.top, 44)
+          .padding(.bottom, 14)
+
+        Group {
+          if model.page == 0 {
+            presetsPage
+          } else if model.page == 1 {
+            displaysPage
+          } else if model.page == 2 {
+            shortcutsPage
+          } else if model.page == 3 {
+            recoveryPage
+          } else if model.page == 4 {
+            updatesPage
+          } else {
+            aboutPage
           }
-        } else if model.page == 1 {
-          let _ = color.profileRevision
-          ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-              ForEach(NSScreen.screens.compactMap { s -> (UInt32, String, String)? in
-                guard let id = s.deviceDescription[.init("NSScreenNumber")] as? UInt32 else {
-                  return nil
-                }
-                let fallback = builtin(id) ? "内建 Retina 显示屏" : (s.localizedName.isEmpty ? "外接显示器 \(id)" : s.localizedName)
-                let key = screenKey(id)
-                return (id, fallback, key)
-              }, id: \.0) { entry in
-                let d = entry.0
-                let fallback = entry.1
-                let key = entry.2
-                let displayTitle = model.displayName(for: key, fallback: fallback)
-                let st = color.state(for: d)
-                let hdr = HDRStatus.inspect(display: d)
-                let modeLabel = CGDisplayCopyDisplayMode(d)?.label ?? "未知模式"
-                let currentURL = ColorEngine.currentProfileURL(display: d)?.standardizedFileURL
-                let currentICC = currentURL?.path ?? ""
-                let activeGamut = ColorEngine.activeProfileName(display: d)
-                let quickGamuts = Array(model.iccProfiles.prefix(5))
-                GroupBox {
-                  VStack(alignment: .leading, spacing: 8) {
-                    HStack {
-                      Label(displayTitle, systemImage: builtin(d) ? "laptopcomputer" : "display")
-                        .font(.headline)
-                      if CGDisplayIsMain(d) != 0 {
-                        Text("主屏").font(.caption2).padding(.horizontal, 6).padding(.vertical, 2)
-                          .background(Color.accentColor.opacity(0.18), in: Capsule())
-                      }
-                      Spacer()
-                      TextField("自定义名称", text: Binding(
-                        get: { model.aliases[key] ?? "" },
-                        set: { model.setAlias($0, for: key) }
-                      )).textFieldStyle(.roundedBorder).frame(width: 124).controlSize(.small)
-                      Button("恢复色彩") {
-                        _ = color.reset(d)
-                        model.status = "已恢复「\(displayTitle)」原始色彩"
-                      }.controlSize(.small)
-                    }
-                    Text("\(modeLabel)  ·  \(hdr.summary)")
-                      .font(.caption).foregroundStyle(hdr.supportsHDR ? .orange : .secondary)
-                    VStack(alignment: .leading, spacing: 6) {
-                      HStack {
-                        Text("当前色域：\(activeGamut)").font(.caption.weight(.medium))
-                        Spacer()
-                        Button("恢复默认色域") {
-                          let ok = ColorEngine.setCustomProfile(display: d, profileURL: nil)
-                          model.status = ok ? "已恢复系统默认色域" : "恢复默认色域失败"
-                        }.controlSize(.mini).disabled(currentURL == nil)
-                      }
-                      if !quickGamuts.isEmpty {
-                        HStack(spacing: 6) {
-                          ForEach(quickGamuts) { p in
-                            let isSelected = currentURL == p.url.standardizedFileURL
-                            Group {
-                              if isSelected {
-                                Button(p.shortLabel) {
-                                  applyGamut(d, profile: p)
-                                }.buttonStyle(.borderedProminent)
-                              } else {
-                                Button(p.shortLabel) {
-                                  applyGamut(d, profile: p)
-                                }.buttonStyle(.bordered)
-                              }
-                            }.controlSize(.small)
-                          }
-                        }
-                      }
-                      if !model.iccProfiles.isEmpty {
-                        Picker("全部显示色域（ICC）", selection: Binding(
-                          get: { currentICC },
-                          set: { path in
-                            let url = path.isEmpty ? nil : URL(fileURLWithPath: path)
-                            let ok = ColorEngine.setCustomProfile(display: d, profileURL: url)
-                            model.status = ok
-                              ? (url == nil ? "已恢复系统默认色域" : "已切换色域 · " + ColorEngine.activeProfileName(display: d))
-                              : "色域切换失败（可能需要系统权限）"
-                          }
-                        )) {
-                          Text("系统默认（原生）").tag("")
-                          if !currentICC.isEmpty,
-                            !model.iccProfiles.contains(where: { $0.url.standardizedFileURL.path == currentICC })
-                          {
-                            Text("\(activeGamut)（当前）").tag(currentICC)
-                          }
-                          ForEach(model.iccProfiles) { p in
-                            Text(p.shortLabel == p.name ? p.shortLabel : "\(p.shortLabel) · \(p.name)")
-                              .tag(p.url.standardizedFileURL.path)
-                          }
-                        }.controlSize(.small)
-                      }
-                    }
-                    Divider()
-                    colorRow("超低亮度", value: st.brightnessDim, range: 20...100) {
-                      _ = color.setDimming(d, $0)
-                    }
-                    colorRow("软件对比度", value: st.contrast, range: 70...130) {
-                      _ = color.setContrast(d, $0)
-                    }
-                    colorRow("暖色温", value: st.warmth, range: 0...100) {
-                      _ = color.setWarmth(d, $0)
-                    }
-                    colorRow("Gamma", value: st.gamma, range: 70...130) {
-                      _ = color.setGamma(d, $0)
-                    }
-                    HStack(spacing: 10) {
-                      rgbControl("R", value: st.redGain) { _ = color.setRGB(d, r: $0, g: st.greenGain, b: st.blueGain) }
-                      rgbControl("G", value: st.greenGain) { _ = color.setRGB(d, r: st.redGain, g: $0, b: st.blueGain) }
-                      rgbControl("B", value: st.blueGain) { _ = color.setRGB(d, r: st.redGain, g: st.greenGain, b: $0) }
-                    }
-                    if !builtin(d), let caps = color.ddcColorCaps[d] {
-                      if let preset = caps.colorPreset {
-                        Picker("硬件色彩预设（DDC 0x14）", selection: Binding(
-                          get: { preset.value },
-                          set: { code in
-                            color.setDDCColorPreset(display: d, code: code) { ok in
-                              model.status = ok
-                                ? "硬件色彩预设 · " + ColorEngine.ddcColorPresetLabel(code)
-                                : "硬件色彩预设切换失败"
-                            }
-                          }
-                        )) {
-                          ForEach(ColorEngine.ddcColorPresetOptions(max: preset.max), id: \.self) { code in
-                            Text(ColorEngine.ddcColorPresetLabel(code)).tag(code)
-                          }
-                        }.controlSize(.small)
-                      }
-                      if caps.supportsRGB {
-                        HStack(spacing: 10) {
-                          if let r = caps.redGain {
-                            ddcGainStepper("硬件 R", value: r.value, max: r.max) { v in
-                              color.setDDCGain(display: d, vcp: 0x16, value: v)
-                            }
-                          }
-                          if let g = caps.greenGain {
-                            ddcGainStepper("硬件 G", value: g.value, max: g.max) { v in
-                              color.setDDCGain(display: d, vcp: 0x18, value: v)
-                            }
-                          }
-                          if let b = caps.blueGain {
-                            ddcGainStepper("硬件 B", value: b.value, max: b.max) { v in
-                              color.setDDCGain(display: d, vcp: 0x1A, value: v)
-                            }
-                          }
-                        }
-                      }
-                    }
-                    HStack {
-                      if !builtin(d) {
-                        Button("探测 DDC 色彩能力") {
-                          color.probeDDCColor(display: d)
-                        }.controlSize(.small)
-                        if let caps = color.ddcColorCaps[d] {
-                          Text(caps.summary).font(.caption).foregroundStyle(.secondary)
-                        }
-                      }
-                      Spacer()
-                      Button("系统显示设置（HDR）…") {
-                        dial.settings()
-                      }.controlSize(.small)
-                    }
-                  }.padding(8)
-                }
-              }
-              Text("ICC 色域切换由 macOS ColorSync 管理（仅筛选显示器 RGB 描述文件，可一键恢复系统默认）；DDC 0x14 切换外屏固件色彩预设（具体档位随显示器型号而异）。HDR 开关因 macOS 无公开 API，保留状态检测与系统设置跳转。")
-                .font(.caption).foregroundStyle(.secondary)
-            }
-          }
-        } else if model.page == 2 {
-          ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
-              GroupBox {
-                VStack(alignment: .leading, spacing: 10) {
-                  Toggle("接管原生亮度/音量/静音键（F1/F2/F10–F12）", isOn: $model.mediaKeys)
-                    .onChange(of: model.mediaKeys) {
-                      MediaKeyMonitor.shared.enabled = model.mediaKeys
-                      model.save()
-                    }
-                  Picker("原生功能键目标", selection: $model.mediaMode) {
-                    Text("鼠标所在外屏（内屏保留系统原生）").tag(0)
-                    Text("固定显示器").tag(1)
-                    Text("多屏同步").tag(2)
-                  }.onChange(of: model.mediaMode) { model.save() }
-                  if model.mediaMode == 1 {
-                    Picker("固定目标", selection: $model.mediaFixedKey) {
-                      Text("未选择").tag("")
-                      ForEach(NSScreen.screens.compactMap { s -> (String, String)? in
-                        guard let id = s.deviceDescription[.init("NSScreenNumber")] as? UInt32 else {
-                          return nil
-                        }
-                        return (screenKey(id), s.localizedName.isEmpty ? "显示器 \(id)" : s.localizedName)
-                      }, id: \.0) { item in
-                        Text(item.1).tag(item.0)
-                      }
-                    }.onChange(of: model.mediaFixedKey) { model.save() }
-                  }
-                  HStack {
-                    Text(model.mediaStatus).font(.caption).foregroundStyle(.secondary)
-                    Spacer()
-                    if !MediaKeyMonitor.hasPermission() {
-                      Button("授权辅助功能…") { MediaKeyMonitor.openPermissionSettings() }
-                        .controlSize(.small)
-                    }
-                  }
-                }.padding(6)
-              }
-              Toggle("启用自定义全局快捷键", isOn: $model.keys).onChange(of: model.keys) {
-                model.bind()
-                model.save()
-              }
-              Picker("自定义快捷键目标", selection: $model.target) {
-                Text("鼠标所在屏幕").tag(0)
-                Text("内建显示屏").tag(1)
-                Text("外接显示器").tag(2)
-              }.onChange(of: model.target) { model.save() }
-              Stepper("每次调整 \(model.step)%", value: $model.step, in: 1...15).onChange(of: model.step) {
-                model.save()
-              }
-              Toggle("在目标屏幕显示亮度和音量", isOn: $model.hud).onChange(of: model.hud) { model.save() }
-              GroupBox {
-                Grid(horizontalSpacing: 16, verticalSpacing: 10) {
-                  ForEach(0..<4, id: \.self) { row in
-                    GridRow {
-                      ForEach(0..<2, id: \.self) { col in
-                        let i = row * 2 + col
-                        HStack {
-                          Text(Shortcut.titles[i]).font(.callout)
-                          Spacer()
-                          Button(model.recording == i ? "请按键…" : model.slots[i].title) {
-                            model.record(i)
-                          }.frame(minWidth: 88)
-                        }
-                      }
-                    }
-                  }
-                }.padding(8)
-              }
-              HStack {
-                Text(model.binding).foregroundStyle(.secondary)
-                Spacer()
-                Button("恢复默认快捷键") {
-                  model.stopRecording()
-                  model.slots = Shortcut.defaults
-                  model.bind()
-                  model.save()
-                }
-              }
-            }
-          }
-        } else if model.page == 3 {
-          GroupBox {
-            VStack(alignment: .leading, spacing: 20) {
-              Toggle("Mac 或显示器唤醒后恢复", isOn: $model.wake).onChange(of: model.wake) {
-                model.cancel()
-                model.save()
-              }
-              Toggle("重新连接时仅恢复接入的屏幕", isOn: $model.reconnect).onChange(of: model.reconnect) {
-                model.cancel()
-                model.save()
-              }
-              Picker("恢复预设", selection: $model.selected) {
-                ForEach(0..<3, id: \.self) { i in Text(names[i]).tag(i) }
-              }.onChange(of: model.selected) { model.save() }
-            }.padding(12)
-          }
-          Text("连接稳定后等待 2.5 秒再恢复。读取失败时重试一次。分辨率、刷新率、亮度、对比度与音量均采用所选预设。").foregroundStyle(.secondary)
-          Button("立即恢复") { model.apply(model.selected) }
-        } else if model.page == 4 {
-          GroupBox {
-            VStack(alignment: .leading, spacing: 14) {
-              HStack {
-                Label("当前版本 \(UpdaterCore.currentVersion())", systemImage: "app.badge")
-                  .font(.headline)
-                Spacer()
-                Button("检查更新") { Task { await updater.check(silent: false) } }
-                  .disabled(updater.phase == .checking || updater.phase == .downloading || updater.phase == .verifying)
-              }
-              Toggle("启动时自动检查 GitHub Releases（每 24 小时）", isOn: $updater.autoCheck)
-              Text(updater.message).foregroundStyle(.secondary)
-              if updater.phase == .downloading {
-                ProgressView(value: updater.progress)
-              }
-              if let release = updater.latest, updater.phase == .available || updater.phase == .readyToRelaunch {
-                if !release.notes.isEmpty {
-                  ScrollView {
-                    Text(release.notes).font(.callout).frame(maxWidth: .infinity, alignment: .leading)
-                  }.frame(maxHeight: 150)
-                }
-                HStack {
-                  if updater.phase == .available {
-                    Button("下载并安装 \(release.tag)") { Task { await updater.installLatest() } }
-                      .buttonStyle(.borderedProminent)
-                  } else if updater.phase == .readyToRelaunch {
-                    Button("立即重启并完成更新") { updater.relaunch() }
-                      .buttonStyle(.borderedProminent)
-                  }
-                  if let dmg = release.dmgURL {
-                    Button("下载 DMG 安装包") { NSWorkspace.shared.open(dmg) }
-                  }
-                  Button("打开 Release 页面") { NSWorkspace.shared.open(release.htmlURL) }
-                }
-              }
-            }.padding(10)
-          }
-          Text("更新前自动校验 SHA256SUMS、包标识、版本号与代码签名，并在原目录原子替换（失败自动回滚）。当前采用临时签名；未来接入 Developer ID 后可平滑迁移至 Sparkle 2 EdDSA 更新。")
-            .font(.caption).foregroundStyle(.secondary)
-        } else {
-          let backupCount = screens().compactMap(Profile.init).filter(\.hasBackup).count
-          let axStatus = MediaKeyMonitor.hasPermission() ? "已授权" : "未授权"
-          let sysLine = "macOS " + ProcessInfo.processInfo.operatingSystemVersionString
-          let hdrProbe = ColorEngine.hdrSymbolProbe()
-          let hdrSummaries = Hardware.onlineDisplays().map {
-            (builtin($0) ? "内屏: " : "外屏: ") + HDRStatus.inspect(display: $0).summary
-          }
-          let reportText =
-            (["ScreenDial \(UpdaterCore.currentVersion())", sysLine, "辅助功能权限: \(axStatus)",
-              "已备份 HiDPI 配置的在线屏幕: \(backupCount)"]
-              + (model.diagLines.isEmpty ? Hardware.diagnoseLines() : model.diagLines)
-              + hdrSummaries + [hdrProbe])
-            .joined(separator: "\n")
-          GroupBox {
-            HStack(spacing: 14) {
-              if let appIcon = NSApp.applicationIconImage {
-                Image(nsImage: appIcon).resizable().frame(width: 52, height: 52)
-              }
-              VStack(alignment: .leading, spacing: 4) {
-                Text("ScreenDial \(UpdaterCore.currentVersion())").font(.headline)
-                Text("轻量原生 macOS 显示器管理工具 · MITNC-1.1")
-                  .font(.caption).foregroundStyle(.secondary)
-                HStack(spacing: 10) {
-                  Button("GitHub 仓库") {
-                    NSWorkspace.shared.open(URL(string: "https://github.com/vlv-squid/ScreenDial")!)
-                  }.controlSize(.small)
-                  Button("反馈问题") {
-                    NSWorkspace.shared.open(
-                      URL(string: "https://github.com/vlv-squid/ScreenDial/issues/new/choose")!)
-                  }.controlSize(.small)
-                }.padding(.top, 2)
+        }
+        .padding(.horizontal, 28)
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+
+        Divider().opacity(0.5)
+        HStack(spacing: 7) {
+          Image(systemName: "info.circle")
+            .font(.system(size: 12))
+            .foregroundStyle(.secondary)
+          Text(model.status == "准备就绪" ? L10n.t("准备就绪", "Ready") : model.status)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .lineLimit(1)
+          Spacer(minLength: 0)
+        }
+        .padding(.horizontal, 28)
+        .frame(height: 44)
+      }
+      .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+      .background(Color(nsColor: .windowBackgroundColor))
+    }
+    .frame(minWidth: 820, minHeight: 620)
+    .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+    .ignoresSafeArea()
+  }
+
+  private var presetsPage: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      Text(L10n.t("保存当前连接的屏幕参数。未连接的屏幕保留原记录。", "Save parameters for connected displays. Offline displays keep saved records."))
+        .foregroundStyle(.secondary)
+      ForEach(0..<3, id: \.self) { i in
+        GroupBox {
+          VStack(alignment: .leading, spacing: 9) {
+            HStack {
+              HStack(spacing: 8) {
+                Image(systemName: glyphs[i])
+                  .font(.system(size: 14, weight: .medium))
+                  .foregroundStyle(Color.accentColor)
+                  .frame(width: 18, alignment: .center)
+                Text(names[i]).font(.headline).foregroundStyle(Color.accentColor)
               }
               Spacer()
-            }.padding(8)
+              Button(L10n.t("保存当前", "Save Current")) { model.store(i) }
+              Button(L10n.t("应用", "Apply")) { model.apply(i) }.buttonStyle(.borderedProminent)
+            }
+            VStack(alignment: .leading, spacing: 5) {
+              ForEach(model.scenes[i].keys.sorted(), id: \.self) { k in
+                HStack(spacing: 8) {
+                  Image(systemName: k.hasPrefix("1552-") ? "laptopcomputer" : "display")
+                    .font(.system(size: 12))
+                    .foregroundStyle(.secondary)
+                    .frame(width: 18, alignment: .center)
+                  Text(model.scenes[i][k]?.summary ?? "")
+                    .font(.system(size: 12).monospacedDigit())
+                }
+              }
+            }
           }
+          .padding(8)
+        }
+      }
+      Spacer(minLength: 0)
+    }
+  }
+
+  private var displaysPage: some View {
+    let _ = color.profileRevision
+    return ScrollView {
+      VStack(alignment: .leading, spacing: 12) {
+        ForEach(NSScreen.screens.compactMap { s -> (UInt32, String, String)? in
+          guard let id = s.deviceDescription[.init("NSScreenNumber")] as? UInt32 else { return nil }
+          let fallback = builtin(id)
+            ? L10n.t("内建 Retina 显示屏", "Built-in Retina Display")
+            : (s.localizedName.isEmpty ? L10n.t("外接显示器 \(id)", "External Display \(id)") : s.localizedName)
+          return (id, fallback, screenKey(id))
+        }, id: \.0) { entry in
+          let d = entry.0
+          let fallback = entry.1
+          let key = entry.2
+          let displayTitle = model.displayName(for: key, fallback: fallback)
+          let st = color.state(for: d)
+          let hdr = HDRStatus.inspect(display: d)
+          let modeLabel = CGDisplayCopyDisplayMode(d)?.label ?? L10n.t("未知模式", "Unknown")
+          let currentURL = ColorEngine.currentProfileURL(display: d)?.standardizedFileURL
+          let currentICC = currentURL?.path ?? ""
+          let activeGamut = ColorEngine.activeProfileName(display: d)
+          let quickGamuts = Array(model.iccProfiles.prefix(5))
           GroupBox {
             VStack(alignment: .leading, spacing: 8) {
-              HStack {
-                Label("只读环境诊断（不含序列号）", systemImage: "waveform.path.ecg")
-                  .font(.headline)
-                Spacer()
-                Button("刷新") {
-                  model.diagLines = Hardware.diagnoseLines()
-                  model.copiedDiag = false
-                }.controlSize(.small)
-                Button(model.copiedDiag ? "已复制" : "复制信息") {
-                  NSPasteboard.general.clearContents()
-                  NSPasteboard.general.setString(reportText, forType: .string)
-                  model.copiedDiag = true
+              HStack(spacing: 8) {
+                Image(systemName: builtin(d) ? "laptopcomputer" : "display")
+                  .font(.system(size: 14, weight: .medium))
+                  .frame(width: 18, alignment: .center)
+                Text(displayTitle).font(.headline).lineLimit(1)
+                if CGDisplayIsMain(d) != 0 {
+                  Text(L10n.t("主屏", "Main")).font(.caption2)
+                    .padding(.horizontal, 6).padding(.vertical, 2)
+                    .background(Color.accentColor.opacity(0.18), in: Capsule())
+                }
+                Spacer(minLength: 8)
+                TextField(L10n.t("自定义名称", "Custom Name"), text: Binding(
+                  get: { model.aliases[key] ?? "" },
+                  set: { model.setAlias($0, for: key) }
+                )).textFieldStyle(.roundedBorder).frame(width: 120).controlSize(.small)
+                Button(L10n.t("恢复色彩", "Reset Color")) {
+                  _ = color.reset(d)
+                  model.status = L10n.t("已恢复「\(displayTitle)」原始色彩", "Reset color for \(displayTitle)")
                 }.controlSize(.small)
               }
-              Text(reportText)
-                .font(.system(size: 12, design: .monospaced))
-                .textSelection(.enabled)
-                .frame(maxWidth: .infinity, alignment: .leading)
+              Text("\(modeLabel)  ·  \(hdr.summary)")
+                .font(.caption).foregroundStyle(hdr.supportsHDR ? .orange : .secondary)
+              VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                  Text(L10n.t("当前色域：", "Gamut: ") + activeGamut).font(.caption.weight(.medium))
+                  Spacer()
+                  Button(L10n.t("恢复默认色域", "Default Gamut")) {
+                    let ok = ColorEngine.setCustomProfile(display: d, profileURL: nil)
+                    model.status = ok
+                      ? L10n.t("已恢复系统默认色域", "Restored system default gamut")
+                      : L10n.t("恢复默认色域失败", "Failed to restore default gamut")
+                  }.controlSize(.mini).disabled(currentURL == nil)
+                }
+                if !quickGamuts.isEmpty {
+                  HStack(spacing: 6) {
+                    ForEach(quickGamuts) { p in
+                      let isSelected = currentURL == p.url.standardizedFileURL
+                      Group {
+                        if isSelected {
+                          Button(p.shortLabel) { applyGamut(d, profile: p) }.buttonStyle(.borderedProminent)
+                        } else {
+                          Button(p.shortLabel) { applyGamut(d, profile: p) }.buttonStyle(.bordered)
+                        }
+                      }.controlSize(.small)
+                    }
+                  }
+                }
+                if !model.iccProfiles.isEmpty {
+                  Picker(L10n.t("全部显示色域（ICC）", "All Display Gamuts (ICC)"), selection: Binding(
+                    get: { currentICC },
+                    set: { path in
+                      let url = path.isEmpty ? nil : URL(fileURLWithPath: path)
+                      let ok = ColorEngine.setCustomProfile(display: d, profileURL: url)
+                      model.status = ok
+                        ? (url == nil
+                          ? L10n.t("已恢复系统默认色域", "Restored system default gamut")
+                          : L10n.t("已切换色域 · ", "Gamut · ") + ColorEngine.activeProfileName(display: d))
+                        : L10n.t("色域切换失败（可能需要系统权限）", "Gamut switch failed")
+                    }
+                  )) {
+                    Text(L10n.t("系统默认（原生）", "System Default (Native)")).tag("")
+                    if !currentICC.isEmpty,
+                      !model.iccProfiles.contains(where: { $0.url.standardizedFileURL.path == currentICC })
+                    {
+                      Text(activeGamut + L10n.t("（当前）", " (Current)")).tag(currentICC)
+                    }
+                    ForEach(model.iccProfiles) { p in
+                      Text(p.shortLabel == p.name ? p.shortLabel : "\(p.shortLabel) · \(p.name)")
+                        .tag(p.url.standardizedFileURL.path)
+                    }
+                  }.controlSize(.small)
+                }
+              }
+              Divider()
+              colorRow(L10n.t("超低亮度", "Dimming"), value: st.brightnessDim, range: 20...100) {
+                _ = color.setDimming(d, $0)
+              }
+              colorRow(L10n.t("软件对比度", "Contrast"), value: st.contrast, range: 70...130) {
+                _ = color.setContrast(d, $0)
+              }
+              colorRow(L10n.t("暖色温", "Warmth"), value: st.warmth, range: 0...100) {
+                _ = color.setWarmth(d, $0)
+              }
+              colorRow("Gamma", value: st.gamma, range: 70...130) {
+                _ = color.setGamma(d, $0)
+              }
+              HStack(spacing: 12) {
+                rgbControl("R", value: st.redGain) { _ = color.setRGB(d, r: $0, g: st.greenGain, b: st.blueGain) }
+                rgbControl("G", value: st.greenGain) { _ = color.setRGB(d, r: st.redGain, g: $0, b: st.blueGain) }
+                rgbControl("B", value: st.blueGain) { _ = color.setRGB(d, r: st.redGain, g: st.greenGain, b: $0) }
+              }
+              if !builtin(d), let caps = color.ddcColorCaps[d] {
+                if let preset = caps.colorPreset {
+                  Picker(L10n.t("硬件色彩预设（DDC 0x14）", "Hardware Preset (DDC 0x14)"), selection: Binding(
+                    get: { preset.value },
+                    set: { code in
+                      color.setDDCColorPreset(display: d, code: code) { ok in
+                        model.status = ok
+                          ? L10n.t("硬件色彩预设 · ", "DDC Preset · ") + ColorEngine.ddcColorPresetLabel(code)
+                          : L10n.t("硬件色彩预设切换失败", "Failed to switch DDC preset")
+                      }
+                    }
+                  )) {
+                    ForEach(ColorEngine.ddcColorPresetOptions(max: preset.max), id: \.self) { code in
+                      Text(ColorEngine.ddcColorPresetLabel(code)).tag(code)
+                    }
+                  }.controlSize(.small)
+                }
+                if caps.supportsRGB {
+                  HStack(spacing: 10) {
+                    if let r = caps.redGain {
+                      ddcGainStepper(L10n.t("硬件 R", "HW R"), value: r.value, max: r.max) { v in
+                        color.setDDCGain(display: d, vcp: 0x16, value: v)
+                      }
+                    }
+                    if let g = caps.greenGain {
+                      ddcGainStepper(L10n.t("硬件 G", "HW G"), value: g.value, max: g.max) { v in
+                        color.setDDCGain(display: d, vcp: 0x18, value: v)
+                      }
+                    }
+                    if let b = caps.blueGain {
+                      ddcGainStepper(L10n.t("硬件 B", "HW B"), value: b.value, max: b.max) { v in
+                        color.setDDCGain(display: d, vcp: 0x1A, value: v)
+                      }
+                    }
+                  }
+                }
+              }
+              HStack {
+                if !builtin(d) {
+                  Button(L10n.t("探测 DDC 色彩能力", "Probe DDC Color")) {
+                    color.probeDDCColor(display: d)
+                  }.controlSize(.small)
+                  if let caps = color.ddcColorCaps[d] {
+                    Text(caps.summary).font(.caption).foregroundStyle(.secondary)
+                  }
+                }
+                Spacer()
+                Button(L10n.t("系统显示设置（HDR）…", "System Displays (HDR)…")) {
+                  dial.settings()
+                }.controlSize(.small)
+              }
             }.padding(8)
           }
-          Text("提交故障反馈时可直接粘贴上方脱敏诊断信息。命令行也支持只读执行 `ScreenDial --diagnose`。")
-            .font(.caption).foregroundStyle(.secondary)
         }
-        Spacer()
-        Divider()
-        Label(model.status, systemImage: "info.circle").foregroundStyle(.secondary)
-      }.padding(26).padding(.top, 16).frame(maxWidth: .infinity, alignment: .leading)
-    }.frame(width: 780, height: 560).ignoresSafeArea()
+        Text(L10n.t(
+          "ICC 色域切换由 macOS ColorSync 管理（仅筛选显示器 RGB 描述文件，可一键恢复系统默认）；DDC 0x14 切换外屏固件色彩预设。HDR 开关因 macOS 无公开 API，保留状态检测与系统设置跳转。",
+          "ICC gamut switching uses macOS ColorSync (display RGB profiles only, one-click reset). DDC 0x14 switches firmware presets. HDR toggle opens System Settings because macOS exposes no public API."
+        ))
+        .font(.caption).foregroundStyle(.secondary)
+        .padding(.bottom, 8)
+      }
+      .padding(.trailing, 4)
+    }
   }
+
+  private var shortcutsPage: some View {
+    VStack(alignment: .leading, spacing: 12) {
+      GroupBox {
+        VStack(alignment: .leading, spacing: 10) {
+          Toggle(L10n.t("接管原生亮度/音量/静音键（F1/F2/F10–F12）", "Capture Native Media Keys (F1/F2/F10–F12)"), isOn: $model.mediaKeys)
+            .onChange(of: model.mediaKeys) {
+              MediaKeyMonitor.shared.enabled = model.mediaKeys
+              model.save()
+            }
+          Picker(L10n.t("原生功能键目标", "Media Key Target"), selection: $model.mediaMode) {
+            Text(L10n.t("鼠标所在外屏（内屏保留系统原生）", "External under Cursor (Native Built-in)")).tag(0)
+            Text(L10n.t("固定显示器", "Fixed Display")).tag(1)
+            Text(L10n.t("多屏同步", "Sync All Displays")).tag(2)
+          }.onChange(of: model.mediaMode) { model.save() }
+          if model.mediaMode == 1 {
+            Picker(L10n.t("固定目标", "Target Display"), selection: $model.mediaFixedKey) {
+              Text(L10n.t("未选择", "None")).tag("")
+              ForEach(NSScreen.screens.compactMap { s -> (String, String)? in
+                guard let id = s.deviceDescription[.init("NSScreenNumber")] as? UInt32 else { return nil }
+                return (screenKey(id), s.localizedName.isEmpty ? L10n.t("显示器 \(id)", "Display \(id)") : s.localizedName)
+              }, id: \.0) { item in
+                Text(item.1).tag(item.0)
+              }
+            }.onChange(of: model.mediaFixedKey) { model.save() }
+          }
+          HStack {
+            Text(model.mediaStatus == "未启用原生功能键" ? L10n.t("未启用原生功能键", "Media keys inactive") : model.mediaStatus)
+              .font(.caption).foregroundStyle(.secondary)
+            Spacer()
+            if !MediaKeyMonitor.hasPermission() {
+              Button(L10n.t("授权辅助功能…", "Grant Accessibility…")) { MediaKeyMonitor.openPermissionSettings() }
+                .controlSize(.small)
+            }
+          }
+        }.padding(8)
+      }
+      VStack(alignment: .leading, spacing: 9) {
+        Toggle(L10n.t("启用自定义全局快捷键", "Enable Custom Global Shortcuts"), isOn: $model.keys)
+          .onChange(of: model.keys) {
+            model.bind()
+            model.save()
+          }
+        HStack(spacing: 24) {
+          Picker(L10n.t("控制目标", "Target"), selection: $model.target) {
+            Text(L10n.t("鼠标所在屏幕", "Under Cursor")).tag(0)
+            Text(L10n.t("内建显示屏", "Built-in")).tag(1)
+            Text(L10n.t("外接显示器", "External")).tag(2)
+          }.frame(maxWidth: 260).onChange(of: model.target) { model.save() }
+          Stepper(L10n.t("步长 \(model.step)%", "Step \(model.step)%"), value: $model.step, in: 1...15)
+            .onChange(of: model.step) { model.save() }
+        }
+        Toggle(L10n.t("在目标屏幕显示亮度和音量 HUD", "Show Brightness & Volume HUD"), isOn: $model.hud)
+          .onChange(of: model.hud) { model.save() }
+      }
+      GroupBox {
+        Grid(horizontalSpacing: 20, verticalSpacing: 10) {
+          ForEach(0..<4, id: \.self) { row in
+            GridRow {
+              ForEach(0..<2, id: \.self) { col in
+                let i = row * 2 + col
+                HStack {
+                  Text(Shortcut.titles[i]).font(.callout)
+                  Spacer()
+                  Button(model.recording == i ? L10n.t("请按键…", "Press key…") : model.slots[i].title) {
+                    model.record(i)
+                  }.frame(minWidth: 92)
+                }
+              }
+            }
+          }
+        }.padding(10)
+      }
+      HStack {
+        Text(model.binding).foregroundStyle(.secondary).font(.callout)
+        Spacer()
+        Button(L10n.t("恢复默认快捷键", "Restore Defaults")) {
+          model.stopRecording()
+          model.slots = Shortcut.defaults
+          model.bind()
+          model.save()
+        }
+      }
+      Spacer(minLength: 0)
+    }
+  }
+
+  private var recoveryPage: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      GroupBox {
+        VStack(alignment: .leading, spacing: 18) {
+          Toggle(L10n.t("Mac 或显示器唤醒后恢复", "Restore after wake"), isOn: $model.wake).onChange(of: model.wake) {
+            model.cancel()
+            model.save()
+          }
+          Toggle(L10n.t("重新连接时仅恢复接入的屏幕", "Restore only reconnected displays"), isOn: $model.reconnect)
+            .onChange(of: model.reconnect) {
+              model.cancel()
+              model.save()
+            }
+          Picker(L10n.t("恢复预设", "Restore Preset"), selection: $model.selected) {
+            ForEach(0..<3, id: \.self) { i in Text(names[i]).tag(i) }
+          }.onChange(of: model.selected) { model.save() }
+        }.padding(12)
+      }
+      Text(L10n.t(
+        "连接稳定后等待 2.5 秒再恢复。读取失败时重试一次。分辨率、刷新率、亮度、对比度与音量均采用所选预设。",
+        "Waits 2.5s after display link stabilizes and retries once if readback fails. Applies mode, refresh rate, brightness, contrast, and volume."
+      )).foregroundStyle(.secondary)
+      Button(L10n.t("立即恢复", "Restore Now")) { model.apply(model.selected) }
+      Spacer(minLength: 0)
+    }
+  }
+
+  private var updatesPage: some View {
+    VStack(alignment: .leading, spacing: 14) {
+      GroupBox {
+        VStack(alignment: .leading, spacing: 14) {
+          HStack {
+            HStack(spacing: 8) {
+              Image(systemName: "app.badge").frame(width: 18, alignment: .center)
+              Text(L10n.t("当前版本 ", "Current Version ") + UpdaterCore.currentVersion()).font(.headline)
+            }
+            Spacer()
+            Button(L10n.t("检查更新", "Check for Updates")) { Task { await updater.check(silent: false) } }
+              .disabled(updater.phase == .checking || updater.phase == .downloading || updater.phase == .verifying)
+          }
+          Toggle(L10n.t("启动时自动检查 GitHub Releases（每 24 小时）", "Auto-check GitHub Releases every 24h"), isOn: $updater.autoCheck)
+          Text(updater.message).foregroundStyle(.secondary)
+          if updater.phase == .downloading {
+            ProgressView(value: updater.progress)
+          }
+          if let release = updater.latest, updater.phase == .available || updater.phase == .readyToRelaunch {
+            if !release.notes.isEmpty {
+              ScrollView {
+                Text(release.notes).font(.callout).frame(maxWidth: .infinity, alignment: .leading)
+              }.frame(maxHeight: 160)
+            }
+            HStack {
+              if updater.phase == .available {
+                Button(L10n.t("下载并安装 \(release.tag)", "Download & Install \(release.tag)")) {
+                  Task { await updater.installLatest() }
+                }.buttonStyle(.borderedProminent)
+              } else if updater.phase == .readyToRelaunch {
+                Button(L10n.t("立即重启并完成更新", "Relaunch to Finish")) { updater.relaunch() }
+                  .buttonStyle(.borderedProminent)
+              }
+              if let dmg = release.dmgURL {
+                Button(L10n.t("下载 DMG 安装包", "Download DMG")) { NSWorkspace.shared.open(dmg) }
+              }
+              Button(L10n.t("打开 Release 页面", "Open Release")) { NSWorkspace.shared.open(release.htmlURL) }
+            }
+          }
+        }.padding(10)
+      }
+      Text(L10n.t(
+        "更新前自动校验 SHA256SUMS、包标识、版本号与代码签名，并在原目录原子替换（失败自动回滚）。当前采用临时签名；未来接入 Developer ID 后可平滑迁移至 Sparkle 2 EdDSA 更新。",
+        "Verifies SHA256SUMS, bundle ID, version, and codesign before atomic replacement with rollback. Releases are currently ad-hoc signed; Sparkle 2 EdDSA can be added with Developer ID."
+      )).font(.caption).foregroundStyle(.secondary)
+      Spacer(minLength: 0)
+    }
+  }
+
+  private var aboutPage: some View {
+    let backupCount = screens().compactMap(Profile.init).filter(\.hasBackup).count
+    let axStatus = MediaKeyMonitor.hasPermission() ? L10n.t("已授权", "Granted") : L10n.t("未授权", "Not Granted")
+    let sysLine = "macOS " + ProcessInfo.processInfo.operatingSystemVersionString
+    let hdrProbe = ColorEngine.hdrSymbolProbe()
+    let hdrSummaries = Hardware.onlineDisplays().map {
+      (builtin($0) ? L10n.t("内屏: ", "Built-in: ") : L10n.t("外屏: ", "External: "))
+        + HDRStatus.inspect(display: $0).summary
+    }
+    let reportText =
+      ([
+        "ScreenDial \(UpdaterCore.currentVersion())",
+        sysLine,
+        L10n.t("辅助功能权限: ", "Accessibility: ") + axStatus,
+        L10n.t("已备份 HiDPI 配置的在线屏幕: ", "Backed-up HiDPI online displays: ") + "\(backupCount)",
+      ]
+        + (model.diagLines.isEmpty ? Hardware.diagnoseLines() : model.diagLines)
+        + hdrSummaries + [hdrProbe])
+      .joined(separator: "\n")
+    return VStack(alignment: .leading, spacing: 12) {
+      GroupBox {
+        HStack(spacing: 14) {
+          if let appIcon = NSApp.applicationIconImage {
+            Image(nsImage: appIcon).resizable().frame(width: 52, height: 52)
+          }
+          VStack(alignment: .leading, spacing: 4) {
+            Text("ScreenDial \(UpdaterCore.currentVersion())").font(.headline)
+            Text(L10n.t("轻量原生 macOS 显示器管理工具 · MITNC-1.1", "Lightweight native macOS display manager · MITNC-1.1"))
+              .font(.caption).foregroundStyle(.secondary)
+            HStack(spacing: 10) {
+              Button(L10n.t("GitHub 仓库", "GitHub Repo")) {
+                NSWorkspace.shared.open(URL(string: "https://github.com/vlv-squid/ScreenDial")!)
+              }.controlSize(.small)
+              Button(L10n.t("反馈问题", "Report Issue")) {
+                NSWorkspace.shared.open(
+                  URL(string: "https://github.com/vlv-squid/ScreenDial/issues/new/choose")!)
+              }.controlSize(.small)
+            }.padding(.top, 2)
+          }
+          Spacer()
+        }.padding(8)
+      }
+      GroupBox {
+        Picker(L10n.t("界面语言 / Language", "Language / 界面语言"), selection: $l10n.language) {
+          ForEach(AppLanguage.allCases) { lang in
+            Text(lang.label).tag(lang)
+          }
+        }.pickerStyle(.segmented).padding(8)
+      }
+      GroupBox {
+        VStack(alignment: .leading, spacing: 8) {
+          HStack {
+            HStack(spacing: 8) {
+              Image(systemName: "waveform.path.ecg").frame(width: 18, alignment: .center)
+              Text(L10n.t("只读环境诊断（不含序列号）", "Read-Only Diagnostics (No Serials)")).font(.headline)
+            }
+            Spacer()
+            Button(L10n.t("刷新", "Refresh")) {
+              model.diagLines = Hardware.diagnoseLines()
+              model.copiedDiag = false
+            }.controlSize(.small)
+            Button(model.copiedDiag ? L10n.t("已复制", "Copied") : L10n.t("复制信息", "Copy")) {
+              NSPasteboard.general.clearContents()
+              NSPasteboard.general.setString(reportText, forType: .string)
+              model.copiedDiag = true
+            }.controlSize(.small)
+          }
+          Text(reportText)
+            .font(.system(size: 12, design: .monospaced))
+            .textSelection(.enabled)
+            .frame(maxWidth: .infinity, alignment: .leading)
+        }.padding(8)
+      }
+      Text(L10n.t(
+        "提交故障反馈时可直接粘贴上方脱敏诊断信息。命令行也支持只读执行 `ScreenDial --diagnose`。",
+        "Paste this privacy-safe report when filing an issue. You can also run `ScreenDial --diagnose`."
+      )).font(.caption).foregroundStyle(.secondary)
+      Spacer(minLength: 0)
+    }
+  }
+
   private func applyGamut(_ d: UInt32, profile p: ColorProfileInfo) {
     let ok = ColorEngine.setCustomProfile(display: d, profileURL: p.url)
-    model.status = ok ? "已切换色域 · \(p.shortLabel)" : "色域切换失败（可能需要系统权限）"
+    model.status = ok
+      ? L10n.t("已切换色域 · ", "Gamut · ") + p.shortLabel
+      : L10n.t("色域切换失败（可能需要系统权限）", "Gamut switch failed")
   }
   private func ddcGainStepper(
     _ label: String, value: Int, max maximum: Int, onChange: @escaping (Int) -> Void
@@ -922,7 +1095,7 @@ struct Preferences: View {
     _ label: String, value: Int, range: ClosedRange<Int>, onChange: @escaping (Int) -> Void
   ) -> some View {
     HStack(spacing: 10) {
-      Text(label).font(.caption).frame(width: 70, alignment: .leading)
+      Text(label).font(.caption).frame(width: 72, alignment: .leading)
       Slider(
         value: Binding(
           get: { Double(value) },

@@ -295,22 +295,26 @@ extension Dial {
     return b
   }
   func colorSubmenu(_ d: UInt32) {
-    let colorMenu = group(menu, "色彩与色域", "paintpalette")
+    let colorMenu = group(menu, L10n.t("色彩与色域", "Color & Gamut"), "paintpalette")
     colorMenu.delegate = self
     builders[ObjectIdentifier(colorMenu)] = { [weak self, weak colorMenu] in
       guard let self, let colorMenu else { return }
       let hdr = HDRStatus.inspect(display: d)
       let activeGamut = ColorEngine.activeProfileName(display: d)
-      self.info(colorMenu, "当前色域 · " + activeGamut, "swatchpalette")
+      self.info(colorMenu, L10n.t("当前色域 · ", "Gamut · ") + activeGamut, "swatchpalette")
       self.info(
         colorMenu, hdr.summary, hdr.supportsHDR ? "sun.max.trianglebadge.exclamationmark" : "display")
       if hdr.supportsHDR {
-        self.info(colorMenu, "HDR 模式下软件色彩可能降低动态范围", "exclamationmark.triangle")
+        self.info(
+          colorMenu,
+          L10n.t("HDR 模式下软件色彩可能降低动态范围", "Software color may reduce HDR range"),
+          "exclamationmark.triangle")
       }
-      let gamutMenu = self.group(colorMenu, "切换色域（ICC）", "circle.grid.cross")
+      let gamutMenu = self.group(colorMenu, L10n.t("切换色域（ICC）", "Color Gamut (ICC)"), "circle.grid.cross")
       let currentURL = ColorEngine.currentProfileURL(display: d)?.standardizedFileURL
       let defItem = self.action(
-        gamutMenu, "恢复系统默认色域", "arrow.uturn.backward.circle", #selector(switchGamut(_:)))
+        gamutMenu, L10n.t("恢复系统默认色域", "Restore System Default"), "arrow.uturn.backward.circle",
+        #selector(switchGamut(_:)))
       defItem.representedObject = (d, Optional<URL>.none)
       if currentURL == nil { defItem.state = .on }
       gamutMenu.addItem(.separator())
@@ -323,7 +327,7 @@ extension Dial {
         if currentURL == p.url.standardizedFileURL { row.state = .on }
       }
       if !builtin(d), let preset = ColorEngine.shared.ddcColorCaps[d]?.colorPreset {
-        let ddcMenu = self.group(colorMenu, "硬件色彩预设（DDC）", "dial.medium")
+        let ddcMenu = self.group(colorMenu, L10n.t("硬件色彩预设（DDC）", "Color Preset (DDC)"), "dial.medium")
         for code in ColorEngine.ddcColorPresetOptions(max: preset.max) {
           let row = self.action(
             ddcMenu, ColorEngine.ddcColorPresetLabel(code), "slider.horizontal.2.square",
@@ -334,23 +338,27 @@ extension Dial {
       }
       colorMenu.addItem(.separator())
       let st = ColorEngine.shared.state(for: d)
-      let dimBar = self.level("超低亮度", "moon.stars.fill", Double(st.brightnessDim), 20, 100, into: colorMenu)
-      dimBar.toolTip = "通过 Gamma 曲线继续压暗，100% 为原始亮度。"
+      let dimBar = self.level(
+        L10n.t("超低亮度", "Dimming"), "moon.stars.fill", Double(st.brightnessDim), 20, 100, into: colorMenu)
+      dimBar.toolTip = L10n.t("通过 Gamma 曲线继续压暗，100% 为原始亮度。", "Software dimming via Gamma LUT.")
       dimBar.commit = { [weak dimBar] v in
-        if !ColorEngine.shared.setDimming(d, v) { dimBar?.valueLabel.stringValue = "失败" }
+        if !ColorEngine.shared.setDimming(d, v) { dimBar?.valueLabel.stringValue = L10n.t("失败", "Fail") }
       }
-      let warmBar = self.level("暖色温", "thermometer.medium", Double(st.warmth), 0, 100, into: colorMenu)
-      warmBar.toolTip = "减少蓝光比例，0% 为原始色温。"
+      let warmBar = self.level(
+        L10n.t("暖色温", "Warmth"), "thermometer.medium", Double(st.warmth), 0, 100, into: colorMenu)
+      warmBar.toolTip = L10n.t("减少蓝光比例，0% 为原始色温。", "Warm tint; 0% is neutral.")
       warmBar.commit = { [weak warmBar] v in
-        if !ColorEngine.shared.setWarmth(d, v) { warmBar?.valueLabel.stringValue = "失败" }
+        if !ColorEngine.shared.setWarmth(d, v) { warmBar?.valueLabel.stringValue = L10n.t("失败", "Fail") }
       }
       let gammaBar = self.level("Gamma", "camera.filters", Double(st.gamma), 70, 130, into: colorMenu)
-      gammaBar.toolTip = "100% 为中性 Gamma。"
+      gammaBar.toolTip = L10n.t("100% 为中性 Gamma。", "100% is neutral Gamma.")
       gammaBar.commit = { [weak gammaBar] v in
-        if !ColorEngine.shared.setGamma(d, v) { gammaBar?.valueLabel.stringValue = "失败" }
+        if !ColorEngine.shared.setGamma(d, v) { gammaBar?.valueLabel.stringValue = L10n.t("失败", "Fail") }
       }
       colorMenu.addItem(.separator())
-      let resetItem = self.action(colorMenu, "恢复此屏幕色彩", "arrow.counterclockwise", #selector(resetSingleColor(_:)))
+      let resetItem = self.action(
+        colorMenu, L10n.t("恢复此屏幕色彩", "Reset Display Color"), "arrow.counterclockwise",
+        #selector(resetSingleColor(_:)))
       resetItem.representedObject = d
       if #available(macOS 27.0, *) { self.showIcons(colorMenu) }
     }
@@ -377,10 +385,10 @@ extension Dial {
   func controls(_ d: UInt32) {
     if CGDisplayIsBuiltin(d) != 0 {
       if let x = Hardware.light(d) {
-        let b = level("亮度", "sun.max.fill", Double(x) * 100)
+        let b = level(L10n.t("亮度", "Brightness"), "sun.max.fill", Double(x) * 100)
         b.commit = { [weak b] v in
           if Hardware.light(d, Float(v) / 100) == nil {
-            b?.valueLabel.stringValue = "失败"
+            b?.valueLabel.stringValue = L10n.t("失败", "Fail")
           } else if Studio.shared.hud {
             LevelHUD.shared.display(d, light: true, value: v)
           }
@@ -388,30 +396,31 @@ extension Dial {
       }
       if ColorEngine.shared.state(for: d).contrast != 100 || Curve(d) != nil {
         let b = level(
-          "软件对比度", "circle.lefthalf.filled", Double(ColorEngine.shared.state(for: d).contrast),
-          70, 130)
-        b.toolTip = "100% 为原始曲线，退出时恢复。"
+          L10n.t("软件对比度", "Contrast"), "circle.lefthalf.filled",
+          Double(ColorEngine.shared.state(for: d).contrast), 70, 130)
+        b.toolTip = L10n.t("100% 为原始曲线，退出时恢复。", "100% is neutral; restored on quit.")
         b.commit = { [weak b] v in
-          if !ColorEngine.shared.setContrast(d, v) { b?.valueLabel.stringValue = "失败" }
+          if !ColorEngine.shared.setContrast(d, v) { b?.valueLabel.stringValue = L10n.t("失败", "Fail") }
         }
       }
       if let v = speaker() {
-        let b = level("内置扬声器", "speaker.wave.2.fill", Double(v) * 100)
-        b.toolTip = "只调整 Mac 内置扬声器，不改变耳机音量或输出设备。"
+        let b = level(L10n.t("内置扬声器", "Speaker"), "speaker.wave.2.fill", Double(v) * 100)
+        b.toolTip = L10n.t("只调整 Mac 内置扬声器，不改变耳机音量或输出设备。", "Built-in speakers only.")
         b.commit = { [weak b] v in
           if speaker(Float(v) / 100) == nil {
-            b?.valueLabel.stringValue = "失败"
+            b?.valueLabel.stringValue = L10n.t("失败", "Fail")
           } else if Studio.shared.hud {
             LevelHUD.shared.display(d, light: false, value: v)
           }
         }
       }
     } else if Hardware.onlineDuplicateKeys().contains(screenKey(d)) {
-      info(menu, "设备标识重复 · 暂停硬件控制", "exclamationmark.triangle")
+      info(menu, L10n.t("设备标识重复 · 暂停硬件控制", "Duplicate ID · DDC paused"), "exclamationmark.triangle")
     } else {
       for (code, title, icon) in [
-        (16, "亮度", "sun.max.fill"), (18, "对比度", "circle.lefthalf.filled"),
-        (98, "屏幕音量", "speaker.wave.2.fill"),
+        (16, L10n.t("亮度", "Brightness"), "sun.max.fill"),
+        (18, L10n.t("对比度", "Contrast"), "circle.lefthalf.filled"),
+        (98, L10n.t("屏幕音量", "Volume"), "speaker.wave.2.fill"),
       ] {
         let b = level(title, icon, 0)
         channel(d, UInt8(code)).attach(b)

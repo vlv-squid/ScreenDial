@@ -1,11 +1,11 @@
-## ScreenDial 3.6.0
+## ScreenDial 3.7.0
 
-### 新增功能
-- **色域 / 色彩空间切换（ICC）**：通过 `ColorSync` 头文件签名过滤出真正的显示器 RGB 描述文件（本机 21 份中筛选出 9 份，自动剔除 CMYK、灰度与滤镜配置），在 **菜单栏「色彩与色域 → 切换色域（ICC）」** 与 **「设置 → 显示器」** 均提供快捷色域按钮（Display P3、sRGB、Adobe RGB、DCI-P3、Rec.709 等）、当前色域展示与一键恢复系统默认。
-- **外屏硬件色彩预设与 RGB 增益（DDC `0x14` / `0x16` / `0x18` / `0x1A`）**：探测支持后，菜单栏与「显示器」页直接提供硬件色温/色彩预设（如 sRGB、原生、5000K–10000K、自定义 1）及硬件 R/G/B 增益步进调节（写入后读回校验）。
-- **显示器自定义名称（别名）**：可在「显示器」页为每块屏幕设置易记别名，菜单栏标题与设置页同步生效，清空即恢复系统名称。
+### 新增与优化
+- **应用内中英文实时切换（`I18n.swift`）**：支持 **跟随系统 / 简体中文 / English** 三种模式，侧边栏底部提供 **`中 / EN`** 一键切换按钮，「诊断与关于」页提供完整分段选择器，菜单栏、设置窗口与 HUD 立即同步生效（无需重启）。
+- **设置窗口全面对齐与白边修复**：修复 `.fullSizeContentView` 导致的侧边栏底部白边问题，`.regularMaterial` 侧边栏改为顶底全高无缝贴边；侧边栏与预设列表图标改为等宽居中对齐，页眉与页脚基线严格水平对齐；窗口调整至 `820 × 620`，快捷键、预设、恢复、更新与关于页无需滚动即可完整呈现。
+- **ICC 色域选择器完善**（同步打包进安装包）：剥离 ColorSync 自定义配置名称末尾的 UUID 后缀，并在 ICC 下拉框中完整展示当前自定义配置。
 
 ### 校验与说明
-Apple Silicon · macOS 15+ 构建目标。使用临时签名，未做 Apple 公证；下载后可通过 `shasum -a 256 -c SHA256SUMS --ignore-missing` 校验。升级前请先退出旧版，原有偏好设置与预设将保留。ICC 色域切换由 macOS `ColorSync` 管理，DDC `0x14` 具体档位含义随显示器固件而异。
+Apple Silicon · macOS 15+ 构建目标。使用临时签名，未做 Apple 公证；下载后可通过 `shasum -a 256 -c SHA256SUMS --ignore-missing` 校验。升级前请先退出旧版，原有偏好设置与预设将保留。
 
-[MITNC-1.1](https://github.com/vlv-squid/ScreenDial/blob/v3.6.0/LICENSE)（`LicenseRef-MITNC-1.1`）· 源码可见许可（非 OSI 开源），具体排除条款见 LICENSE。
+[MITNC-1.1](https://github.com/vlv-squid/ScreenDial/blob/v3.7.0/LICENSE)（`LicenseRef-MITNC-1.1`）· 源码可见许可（非 OSI 开源），具体排除条款见 LICENSE。

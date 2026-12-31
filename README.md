@@ -123,7 +123,8 @@ docs/         # App icon and README screenshots
 - **V3.4**: Core stability & performance, DDC burst coalescing, native media keys, universal HiDPI derivation, GitHub Releases updater, and DMG packaging
 - **V3.5**: Directory restructure & multi-file `swiftc` build, unified `ColorEngine`, HDR/EDR inspection, dedicated Displays tab, and `MITNC-1.1` release bundles
 - **V3.6**: Display-only RGB ICC gamut switcher, external DDC `0x14` hardware color presets & RGB gains, and custom display aliases
-- **V3.7+**: Menu bar customization, localization (EN/ZH), display arrangement/rotation/primary switching, DDC input-source switching, and automation rules
+- **V3.7**: Live in-app English/Chinese switcher (`System / 简体中文 / English` + sidebar `中/EN` toggle), full-height flush sidebar layout & pixel-aligned UI (`820×620`)
+- **V3.8+**: Menu bar customization, display arrangement/rotation/primary switching, DDC input-source switching, and automation rules
 
 ## License
 

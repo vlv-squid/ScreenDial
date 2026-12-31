@@ -209,8 +209,8 @@ precondition(ColorEngine.cleanProfileName("Color LCD-37D8832A-2D66-02CA-B9F7-8F3
 precondition(ColorEngine.cleanProfileName("Display P3") == "Display P3")
 precondition(ColorEngine.ddcColorPresetLabel(1) == "sRGB")
 precondition(ColorEngine.ddcColorPresetLabel(5) == "6500K")
-precondition(ColorEngine.ddcColorPresetLabel(11) == "自定义 1")
-precondition(ColorEngine.ddcColorPresetLabel(99) == "预设 99")
+precondition(ColorEngine.ddcColorPresetLabel(11) == (L10n.shared.resolvedIsEnglish ? "User 1" : "自定义 1"))
+precondition(ColorEngine.ddcColorPresetLabel(99) == (L10n.shared.resolvedIsEnglish ? "Preset 99" : "预设 99"))
 precondition(ColorEngine.ddcColorPresetOptions(max: 11).contains(5))
 precondition(!ColorEngine.ddcColorPresetOptions(max: 11).contains(12))
 
@@ -220,6 +220,13 @@ Studio.shared.aliases["test-alias-key"] = "   "
 precondition(Studio.shared.displayName(for: "test-alias-key", fallback: "默认屏") == "默认屏")
 Studio.shared.aliases.removeValue(forKey: "test-alias-key")
 print("PASS: gamut filtering (\(displayICC.count)/\(rawICC.count) display RGB), DDC 0x14 labels, display aliases")
+
+// Localization resolution (pure helper, zero UserDefaults mutation)
+precondition(L10n.isEnglish(language: .en, preferredLanguages: ["zh-Hans-CN"]))
+precondition(!L10n.isEnglish(language: .zh, preferredLanguages: ["en-US"]))
+precondition(!L10n.isEnglish(language: .system, preferredLanguages: ["zh-Hans-CN"]))
+precondition(L10n.isEnglish(language: .system, preferredLanguages: ["en-US"]))
+print("PASS: localization resolution (system / zh / en)")
 
 // Burst coalescing & non-100 DDC range using mock transport (no hardware writes)
 let mockQueue = DispatchQueue(label: "ScreenDial.MockDDC")

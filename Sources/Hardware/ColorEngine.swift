@@ -33,9 +33,12 @@ struct HDRStatus: Equatable {
   var supportsHDR: Bool { potentialEDR > 1.01 }
   var summary: String {
     if supportsHDR {
-      return String(format: "HDR / EDR 可用（峰值 %.2f×，当前 %.2f×）", potentialEDR, currentEDR)
+      return L10n.t(
+        String(format: "HDR / EDR 可用（峰值 %.2f×，当前 %.2f×）", potentialEDR, currentEDR),
+        String(format: "HDR / EDR Ready (Peak %.2f×, Current %.2f×)", potentialEDR, currentEDR)
+      )
     }
-    return "SDR（当前模式未开启 HDR / EDR）"
+    return L10n.t("SDR（当前模式未开启 HDR / EDR）", "SDR (HDR / EDR inactive)")
   }
   static func inspect(display d: UInt32) -> HDRStatus {
     guard
@@ -70,10 +73,12 @@ struct DDCColorCapabilities: Equatable {
   var summary: String {
     var list = [String]()
     if let p = colorPreset {
-      list.append("色温预设 \(ColorEngine.ddcColorPresetLabel(p.value))")
+      list.append(L10n.t("色温预设 ", "Preset ") + ColorEngine.ddcColorPresetLabel(p.value))
     }
-    if supportsRGB { list.append("RGB 增益") }
-    return list.isEmpty ? "未检测到硬件色彩 VCP 支持" : "支持：" + list.joined(separator: "、")
+    if supportsRGB { list.append(L10n.t("RGB 增益", "RGB Gain")) }
+    return list.isEmpty
+      ? L10n.t("未检测到硬件色彩 VCP 支持", "No hardware color VCP detected")
+      : L10n.t("支持：", "Supported: ") + list.joined(separator: L10n.t("、", ", "))
   }
   static func == (lhs: DDCColorCapabilities, rhs: DDCColorCapabilities) -> Bool {
     lhs.colorPreset?.value == rhs.colorPreset?.value
@@ -95,17 +100,17 @@ final class ColorEngine: ObservableObject {
   static func ddcColorPresetLabel(_ code: Int) -> String {
     switch code {
     case 1: return "sRGB"
-    case 2: return "原生"
+    case 2: return L10n.t("原生", "Native")
     case 4: return "5000K"
     case 5: return "6500K"
     case 6: return "7500K"
     case 7: return "8200K"
     case 8: return "9300K"
     case 9: return "10000K"
-    case 11: return "自定义 1"
-    case 12: return "自定义 2"
-    case 13: return "自定义 3"
-    default: return "预设 \(code)"
+    case 11: return L10n.t("自定义 1", "User 1")
+    case 12: return L10n.t("自定义 2", "User 2")
+    case 13: return L10n.t("自定义 3", "User 3")
+    default: return L10n.t("预设 \(code)", "Preset \(code)")
     }
   }
   static func ddcColorPresetOptions(max maximum: Int) -> [Int] {
@@ -407,14 +412,14 @@ final class ColorEngine: ObservableObject {
       let rawURL = (entry["DeviceProfileURL"] as? URL)
         ?? (entry["DeviceProfileURL"] as? String).map(URL.init(fileURLWithPath:))
     {
-      return "默认 · " + cleanProfileName(rawURL.deletingPathExtension().lastPathComponent)
+      return L10n.t("默认 · ", "Default · ") + cleanProfileName(rawURL.deletingPathExtension().lastPathComponent)
     }
     if let s = NSScreen.screens.first(where: {
       ($0.deviceDescription[.init("NSScreenNumber")] as? UInt32) == d
     }), let csName = s.colorSpace?.localizedName, !csName.isEmpty {
-      return "默认 · " + csName
+      return L10n.t("默认 · ", "Default · ") + csName
     }
-    return "系统默认"
+    return L10n.t("系统默认", "System Default")
   }
 
   static func currentProfileURL(display d: UInt32) -> URL? {

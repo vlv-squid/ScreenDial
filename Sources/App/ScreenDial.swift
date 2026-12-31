@@ -170,9 +170,9 @@ class Dial: NSObject, NSMenuDelegate, NSWindowDelegate {
       let baseKey = screenKey(d)
       let key = baseKey + (onlineDuplicates.contains(baseKey) ? "-session-\(d)" : "")
       let closed = UserDefaults.standard.bool(forKey: "fold." + key)
-      let fallbackName = builtIn ? "内建 Retina 显示屏" : name
+      let fallbackName = builtIn ? L10n.t("内建 Retina 显示屏", "Built-in Retina Display") : name
       let displayTitle = Studio.shared.displayName(for: baseKey, fallback: fallbackName)
-      let title = displayTitle + (CGDisplayIsMain(d) != 0 ? "  ·  主屏" : "")
+      let title = displayTitle + (CGDisplayIsMain(d) != 0 ? L10n.t("  ·  主屏", "  ·  Main") : "")
       let header = action(
         menu, title + (closed ? "    ▸" : "    ▾"), builtIn ? "laptopcomputer" : "display",
         #selector(fold(_:)))
@@ -204,11 +204,13 @@ class Dial: NSObject, NSMenuDelegate, NSWindowDelegate {
       let start = menu.items.count
       quickScale(d, c, list, profile: profile)
       if start == menu.items.count { info(menu, c.label, "rectangle") }
-      let fav = group(menu, "常用与收藏", "star")
+      let fav = group(menu, L10n.t("常用与收藏", "Favorites"), "star")
       let saved = UserDefaults.standard.stringArray(forKey: "fav." + key) ?? []
       let pinned = saved.contains(c.label)
       action(
-        fav, pinned ? "取消收藏当前模式" : "收藏当前模式", pinned ? "star.slash" : "star.fill", #selector(pin(_:))
+        fav,
+        pinned ? L10n.t("取消收藏当前模式", "Unpin Current Mode") : L10n.t("收藏当前模式", "Pin Current Mode"),
+        pinned ? "star.slash" : "star.fill", #selector(pin(_:))
       ).representedObject = ("fav." + key, c.label)
       let usual = builtIn ? 1540 : 1728
       if let p = profile, p.verified,
@@ -234,30 +236,36 @@ class Dial: NSObject, NSMenuDelegate, NSWindowDelegate {
       for m in list where !saved.isEmpty && saved.contains(m.label) {
         choice(fav, m.label, d, m, c)
       }
-      let modeMenu = group(menu, "显示模式 · " + c.sizeLabel, "rectangle.on.rectangle")
+      let modeMenu = group(menu, L10n.t("显示模式 · ", "Display Mode · ") + c.sizeLabel, "rectangle.on.rectangle")
       if let other = list.first(where: {
         $0.width == c.width && $0.height == c.height && $0.refreshRate == c.refreshRate
           && $0.density != c.density
       }) {
-        choice(modeMenu, "切换到" + other.density + " · " + other.sizeLabel, d, other, c)
+        choice(modeMenu, L10n.t("切换到", "Switch to ") + other.density + " · " + other.sizeLabel, d, other, c)
       }
-      let scale = action(modeMenu, "缩放与自定义 HiDPI…", "slider.horizontal.3", #selector(showPanel(_:)))
+      let scale = action(
+        modeMenu, L10n.t("缩放与自定义 HiDPI…", "Scaling & Custom HiDPI…"), "slider.horizontal.3",
+        #selector(showPanel(_:)))
       scale.representedObject = (d, list, name)
       if let p = profile, p.hasBackup {
         let restoreItem = action(
-          modeMenu, "一键恢复原始 HiDPI 配置…", "arrow.uturn.backward.circle", #selector(quickRestore(_:)))
+          modeMenu, L10n.t("一键恢复原始 HiDPI 配置…", "Restore Original HiDPI Profile…"),
+          "arrow.uturn.backward.circle", #selector(quickRestore(_:)))
         restoreItem.representedObject = (d, name)
       }
-      let rates = group(menu, "刷新率 · " + c.hz, "waveform.path.ecg")
+      let rates = group(menu, L10n.t("刷新率 · ", "Refresh Rate · ") + c.hz, "waveform.path.ecg")
       for m in list where m.sizeLabel == c.sizeLabel && m.density == c.density {
         choice(rates, m.hz, d, m, c)
       }
-      let details = group(menu, "显示器信息", "info.circle")
-      info(details, "桌面 · " + c.sizeLabel, "macwindow")
-      info(details, "渲染 · \(c.pixelWidth) × \(c.pixelHeight)", "square.grid.3x3")
-      info(details, "色彩 · " + (s.colorSpace?.localizedName ?? "系统默认"), "paintpalette")
-      info(details, CGDisplayIsInMirrorSet(d) != 0 ? "正在镜像" : "独立桌面", "rectangle.on.rectangle")
-      action(details, "复制显示参数", "doc.on.doc", #selector(copyInfo(_:))).representedObject =
+      let details = group(menu, L10n.t("显示器信息", "Display Info"), "info.circle")
+      info(details, L10n.t("桌面 · ", "Desktop · ") + c.sizeLabel, "macwindow")
+      info(details, L10n.t("渲染 · ", "Render · ") + "\(c.pixelWidth) × \(c.pixelHeight)", "square.grid.3x3")
+      info(details, L10n.t("色彩 · ", "Color · ") + ColorEngine.activeProfileName(display: d), "paintpalette")
+      info(
+        details,
+        CGDisplayIsInMirrorSet(d) != 0 ? L10n.t("正在镜像", "Mirrored") : L10n.t("独立桌面", "Extended"),
+        "rectangle.on.rectangle")
+      action(details, L10n.t("复制显示参数", "Copy Display Info"), "doc.on.doc", #selector(copyInfo(_:))).representedObject =
         title + "\n" + c.label + "\n" + details.items.map { $0.title }.joined(separator: "\n")
       modeMenu.delegate = self
       builders[ObjectIdentifier(modeMenu)] = { [weak self, weak modeMenu] in
@@ -297,21 +305,26 @@ class Dial: NSObject, NSMenuDelegate, NSWindowDelegate {
       menu.addItem(.separator())
     }
     if ColorEngine.shared.hasActiveAdjustments || !curves.isEmpty {
-      action(menu, "恢复原始色彩与对比度", "arrow.counterclockwise", #selector(resetCurves))
+      action(
+        menu, L10n.t("恢复原始色彩与对比度", "Reset Color & Contrast"), "arrow.counterclockwise",
+        #selector(resetCurves))
     }
     if !Studio.shared.scenes.isEmpty { info(menu, Studio.shared.status, "info.circle") }
-    let presets = group(menu, "配置预设", "square.grid.2x2")
+    let presets = group(menu, L10n.t("配置预设", "Presets"), "square.grid.2x2")
     for i in names.indices {
       let item = action(presets, names[i], glyphs[i], #selector(Studio.choose(_:)))
       item.target = Studio.shared
       item.tag = i
     }
-    let prefs = action(menu, "ScreenDial 设置…", "slider.horizontal.3", #selector(Studio.show))
+    let prefs = action(
+      menu, L10n.t("ScreenDial 设置…", "ScreenDial Settings…"), "slider.horizontal.3",
+      #selector(Studio.show))
     prefs.target = Studio.shared
     prefs.keyEquivalent = ","
-    action(menu, "系统显示设置…", "gearshape", #selector(settings))
+    action(menu, L10n.t("系统显示设置…", "System Display Settings…"), "gearshape", #selector(settings))
     menu.addItem(
-      withTitle: "退出 ScreenDial", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"
+      withTitle: L10n.t("退出 ScreenDial", "Quit ScreenDial"),
+      action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"
     ).image = symbol("power")
     if #available(macOS 27.0, *) {
       showIcons(menu)

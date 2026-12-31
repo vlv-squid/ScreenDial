@@ -6,7 +6,18 @@ struct Shortcut: Codable, Equatable {
   let key: UInt32
   let modifiers: UInt32
   let symbol: String
-  static let titles = ["提高亮度", "降低亮度", "降低音量", "提高音量", "办公模式", "阅读模式", "影音模式", "打开设置"]
+  static var titles: [String] {
+    [
+      L10n.t("提高亮度", "Brightness Up"),
+      L10n.t("降低亮度", "Brightness Down"),
+      L10n.t("降低音量", "Volume Down"),
+      L10n.t("提高音量", "Volume Up"),
+      L10n.t("办公模式", "Office Preset"),
+      L10n.t("阅读模式", "Reading Preset"),
+      L10n.t("影音模式", "Cinema Preset"),
+      L10n.t("打开设置", "Open Settings"),
+    ]
+  }
   static let defaults = [126, 125, 123, 124, 18, 19, 20, 43].enumerated().map {
     Shortcut(
       key: UInt32($0.element), modifiers: UInt32(controlKey | optionKey | cmdKey),
@@ -141,7 +152,9 @@ final class LevelHUD: NSPanel {
       })
     else { return }
     let x = min(100, max(0, value))
-    label.stringValue = (builtin(d) ? "内建显示屏" : "外接显示器") + (light ? " · 亮度" : " · 音量")
+    label.stringValue =
+      (builtin(d) ? L10n.t("内建显示屏", "Built-in Display") : L10n.t("外接显示器", "External Display"))
+      + (light ? L10n.t(" · 亮度", " · Brightness") : L10n.t(" · 音量", " · Volume"))
     percent.stringValue = "\(x)%"
     icon.image = NSImage(
       systemSymbolName: light
