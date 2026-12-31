@@ -103,6 +103,17 @@ class Dial: NSObject, NSMenuDelegate {
     entry.representedObject = (d, mode)
     if mode.label == current.label { entry.state = .on }
   }
+  var tracking = false
+  func menuWillOpen(_ opening: NSMenu) { if opening === menu { tracking = true } }
+  func menuDidClose(_ closed: NSMenu) {
+    guard closed === menu else { return }
+    tracking = false
+    DispatchQueue.main.async { [weak self] in
+      guard let self, !self.tracking else { return }
+      self.builders.removeAll()
+      self.menu.removeAllItems()
+    }
+  }
   func menuNeedsUpdate(_ menu: NSMenu) {
     if menu !== self.menu {
       builders.removeValue(forKey: ObjectIdentifier(menu))?()
@@ -116,10 +127,12 @@ class Dial: NSObject, NSMenuDelegate {
       else { continue }
       let name = s.localizedName.isEmpty ? "外接显示器 \(d)" : s.localizedName
       let builtIn = CGDisplayIsBuiltin(d) != 0
-      let key = "\(CGDisplayVendorNumber(d))-\(CGDisplayModelNumber(d))-\(CGDisplaySerialNumber(d))"
+      let key =
+        screenKey(d)
+        + (screens().filter { screenKey($0) == screenKey(d) }.count > 1 ? "-session-\(d)" : "")
       let closed = UserDefaults.standard.bool(forKey: "fold." + key)
       let title =
-        (builtIn ? "内建 Retina 显示屏" : (s.localizedName.isEmpty ? "外接显示器" : name))
+        (builtIn ? "内建 Retina 显示屏" : (s.localizedName.isEmpty ? "外接显示器 \(d)" : name))
         + (CGDisplayIsMain(d) != 0 ? "  ·  主屏" : "")
       let header = action(
         menu, title + (closed ? "    ▸" : "    ▾"), builtIn ? "laptopcomputer" : "display",
@@ -262,7 +275,9 @@ class Dial: NSObject, NSMenuDelegate {
   func showIcons(_ menu: NSMenu) {
     func reveal(_ menu: NSMenu) {
       for row in menu.items {
-        if row.image != nil { row.preferredImageVisibility = .visible }
+        #if compiler(>=6.4)
+          if row.image != nil { row.preferredImageVisibility = .visible }
+        #endif
         if let child = row.submenu { reveal(child) }
       }
     }

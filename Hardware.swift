@@ -9,26 +9,52 @@ enum Hardware {
   static let io = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_LAZY)
   static let ds = dlopen(
     "/System/Library/PrivateFrameworks/DisplayServices.framework/DisplayServices", RTLD_LAZY)
-  static func service() -> CFTypeRef? {
+  static func match(_ key: String, _ candidates: [String?], _ connected: [String]) -> Int? {
+    guard connected.filter({ $0 == key }).count == 1 else { return nil }
+    let hits = candidates.indices.filter { candidates[$0] == key }
+    if hits.count == 1 { return hits[0] }
+    if candidates.count == 1 && connected.count == 1 && candidates[0] == nil { return 0 }
+    return nil
+  }
+  static func identity(_ dev: io_service_t) -> String? {
+    let options = IOOptionBits(kIORegistryIterateRecursively | kIORegistryIterateParents)
+    guard
+      let attrs = IORegistryEntrySearchCFProperty(
+        dev, kIOServicePlane, "DisplayAttributes" as CFString, nil, options) as? [String: Any],
+      let p = attrs["ProductAttributes"] as? [String: Any],
+      let v = p["LegacyManufacturerID"] as? NSNumber, let m = p["ProductID"] as? NSNumber
+    else { return nil }
+    let serial = (p["SerialNumber"] as? NSNumber)?.uint32Value ?? 0
+    return "\(v.uint32Value)-\(m.uint32Value)-\(serial)"
+  }
+  static func service(_ display: UInt32) -> CFTypeRef? {
     guard let io, let f = dlsym(io, "IOAVServiceCreateWithService") else { return nil }
+    var ids = [CGDirectDisplayID](repeating: 0, count: 32)
+    var n: UInt32 = 0
+    guard CGGetOnlineDisplayList(32, &ids, &n) == .success else { return nil }
+    let connected = ids.prefix(Int(n)).filter { !builtin($0) }.map(screenKey)
     var it: io_iterator_t = 0
     guard IOServiceGetMatchingServices(0, IOServiceMatching("DCPAVServiceProxy"), &it) == 0 else {
       return nil
     }
-    defer { IOObjectRelease(it) }
-    var result: CFTypeRef?
+    var devices = [io_service_t]()
+    defer {
+      IOObjectRelease(it)
+      for dev in devices { IOObjectRelease(dev) }
+    }
     while true {
       let dev = IOIteratorNext(it)
       if dev == 0 { break }
-      defer { IOObjectRelease(dev) }
       if IORegistryEntryCreateCFProperty(dev, "Location" as CFString, nil, 0)?.takeRetainedValue()
         as? String == "External"
       {
-        if result != nil { return nil }
-        result = unsafeBitCast(f, to: Create.self)(nil, dev)?.takeRetainedValue()
+        devices.append(dev)
+      } else {
+        IOObjectRelease(dev)
       }
     }
-    return result
+    guard let i = match(screenKey(display), devices.map(identity), connected) else { return nil }
+    return unsafeBitCast(f, to: Create.self)(nil, devices[i])?.takeRetainedValue()
   }
   static func ddc(_ s: CFTypeRef, _ code: UInt8, _ value: Int? = nil) -> (Int, Int)? {
     guard let io, let w = dlsym(io, "IOAVServiceWriteI2C"), let r = dlsym(io, "IOAVServiceReadI2C")
@@ -168,7 +194,11 @@ extension Dial {
       if let x = Hardware.light(d) {
         let b = level("亮度", "sun.max.fill", Double(x) * 100)
         b.commit = { [weak b] v in
-          if Hardware.light(d, Float(v) / 100) == nil { b?.valueLabel.stringValue = "失败" }
+          if Hardware.light(d, Float(v) / 100) == nil {
+            b?.valueLabel.stringValue = "失败"
+          } else if Studio.shared.hud {
+            LevelHUD.shared.display(d, light: true, value: v)
+          }
         }
       }
       if let base = curves[d] ?? Curve(d) {
@@ -187,12 +217,16 @@ extension Dial {
         let b = level("内置扬声器", "speaker.wave.2.fill", Double(v) * 100)
         b.toolTip = "只调整 Mac 内置扬声器，不改变耳机音量或输出设备。"
         b.commit = { [weak b] v in
-          if speaker(Float(v) / 100) == nil { b?.valueLabel.stringValue = "失败" }
+          if speaker(Float(v) / 100) == nil {
+            b?.valueLabel.stringValue = "失败"
+          } else if Studio.shared.hud {
+            LevelHUD.shared.display(d, light: false, value: v)
+          }
         }
       }
-    } else if NSScreen.screens.filter({
-      CGDisplayIsBuiltin(($0.deviceDescription[.init("NSScreenNumber")] as? UInt32) ?? 0) == 0
-    }).count == 1 {
+    } else if screens().filter({ screenKey($0) == screenKey(d) }).count > 1 {
+      info(menu, "设备标识重复 · 暂停硬件控制", "exclamationmark.triangle")
+    } else {
       for (code, title, icon) in [
         (16, "亮度", "sun.max.fill"), (18, "对比度", "circle.lefthalf.filled"),
         (98, "屏幕音量", "speaker.wave.2.fill"),
@@ -267,14 +301,14 @@ final class MonitorChannel {
   }
   func refresh() {
     guard !active, CGDisplayIsOnline(d) != 0, screenKey(d) == identity,
-      screens().filter({ !builtin($0) }) == [d]
+      !builtin(d)
     else { return }
     active = true
     generation += 1
     let write = pending
     pending = nil
     Dial.bus.async { [self] in
-      let result = Hardware.service().flatMap { s -> (Int, Int)? in
+      let result = Hardware.service(d).flatMap { s -> (Int, Int)? in
         guard CGDisplayIsOnline(d) != 0, screenKey(d) == identity else { return nil }
         if let v = write {
           guard Hardware.ddc(s, id, v) != nil else { return nil }
@@ -283,6 +317,9 @@ final class MonitorChannel {
         return Hardware.ddc(s, id)
       }
       RunLoop.main.perform(inModes: [.common, .eventTracking, .modalPanel]) { [self] in
+        if write != nil, let (x, m) = result, Studio.shared.hud, id == 16 || id == 98 {
+          LevelHUD.shared.display(d, light: id == 16, value: 100 * x / m)
+        }
         finish(result)
       }
     }

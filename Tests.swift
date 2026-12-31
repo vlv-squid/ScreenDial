@@ -1,4 +1,20 @@
 // Run via test.sh. No hardware writes.
+precondition(Hardware.match("a", ["b", "a"], ["a", "b"]) == 1)
+precondition(Hardware.match("a", ["a", "a"], ["a", "a"]) == nil)
+precondition(Hardware.match("a", [nil, nil], ["a", "b"]) == nil)
+precondition(Hardware.match("a", ["b"], ["a"]) == nil)
+precondition(Hardware.match("a", [nil], ["a"]) == 0)
+let savedKeys = try JSONEncoder().encode(Shortcut.defaults)
+let decodedKeys = try JSONDecoder().decode([Shortcut].self, from: savedKeys)
+precondition(decodedKeys == Shortcut.defaults)
+func keyboard(_ flags: NSEvent.ModifierFlags) -> NSEvent {
+  NSEvent.keyEvent(
+    with: .keyDown, location: .zero, modifierFlags: flags, timestamp: 0, windowNumber: 0,
+    context: nil, characters: "k", charactersIgnoringModifiers: "k", isARepeat: false, keyCode: 40)!
+}
+precondition(Shortcut.parse(keyboard([])) == nil)
+precondition(Shortcut.parse(keyboard([.command, .shift]))?.title == "⇧⌘K")
+print("PASS: display matching, ambiguous routes, shortcut persistence and modifiers")
 let baseline = Memory(
   width: 1920, height: 1080, pixels: 3840, rate: 60, light: 0.75, sound: 0.5, tone: 80)
 var reading = baseline

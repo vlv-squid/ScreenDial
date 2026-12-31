@@ -35,12 +35,12 @@ func screens() -> [UInt32] {
 func builtin(_ d: UInt32) -> Bool { CGDisplayIsBuiltin(d) != 0 }
 func getDDC(_ d: UInt32, _ code: UInt8, _ value: Int? = nil, delta: Int? = nil) async -> Int? {
   let key = screenKey(d)
-  guard !builtin(d), screens().filter({ !builtin($0) }) == [d] else { return nil }
+  guard !builtin(d) else { return nil }
   return await withCheckedContinuation { continuation in
     Dial.bus.async {
       func transfer() -> Int? {
         guard CGDisplayIsOnline(d) != 0, screenKey(d) == key else { return nil }
-        guard let s = Hardware.service(), let (x, m) = Hardware.ddc(s, code), m == 100 else {
+        guard let s = Hardware.service(d), let (x, m) = Hardware.ddc(s, code), m == 100 else {
           return nil
         }
         let desired = delta.map { min(100, max(0, x + $0)) } ?? value
@@ -73,12 +73,17 @@ final class Studio: NSObject, ObservableObject {
   var pending = Set<String>()
   var work: DispatchWorkItem?
   var observers = [NSObjectProtocol]()
-  let slots: [UInt32] = [126, 125, 123, 124, 18, 19, 20, 43]
+  @Published var slots = Shortcut.defaults
+  @Published var recording: Int?
+  @Published var hud = true
+  var registered = Set<Int>()
+  var monitor: Any?
   @MainActor func capture() async -> SceneMap {
     var result = SceneMap()
     for d in screens() {
       let k = screenKey(d)
-      guard let m = CGDisplayCopyDisplayMode(d) else { continue }
+      guard screens().filter({ screenKey($0) == k }).count == 1, let m = CGDisplayCopyDisplayMode(d)
+      else { continue }
       let local = builtin(d)
       result[k] = Memory(
         width: m.width, height: m.height, pixels: m.pixelWidth, rate: m.refreshRate,
@@ -89,6 +94,8 @@ final class Studio: NSObject, ObservableObject {
     return result
   }
   func save() {
+    prefs.set(try? JSONEncoder().encode(slots), forKey: "shortcuts")
+    prefs.set(hud, forKey: "hud")
     prefs.set(try? JSONEncoder().encode(scenes), forKey: "profiles3")
     for (k, v) in ["wake": wake, "reconnect": reconnect, "keys": keys] { prefs.set(v, forKey: k) }
     prefs.set(step, forKey: "step")
@@ -97,6 +104,27 @@ final class Studio: NSObject, ObservableObject {
   }
   func start() {
     prefs.register(defaults: ["wake": true, "reconnect": true, "keys": true, "step": 5])
+    hud = prefs.object(forKey: "hud") as? Bool ?? true
+    if let data = prefs.data(forKey: "shortcuts"),
+      let saved = try? JSONDecoder().decode([Shortcut].self, from: data), saved.count == 8
+    {
+      slots = saved
+    }
+    observers.append(
+      NotificationCenter.default.addObserver(
+        forName: NSWindow.willCloseNotification, object: nil, queue: .main
+      ) { [weak self] n in
+        if let self, let w = n.object as? NSWindow, w === self.window {
+          self.stopRecording()
+          self.window = nil
+        }
+      })
+    observers.append(
+      NotificationCenter.default.addObserver(
+        forName: NSWindow.didResignKeyNotification, object: nil, queue: .main
+      ) { [weak self] n in
+        if let self, let w = n.object as? NSWindow, w === self.window { self.stopRecording() }
+      })
     wake = prefs.bool(forKey: "wake")
     reconnect = prefs.bool(forKey: "reconnect")
     keys = prefs.bool(forKey: "keys")
@@ -157,14 +185,16 @@ final class Studio: NSObject, ObservableObject {
   func bind() {
     hotkeys.forEach { UnregisterEventHotKey($0) }
     hotkeys = []
+    registered = []
     if keys {
       for (i, key) in slots.enumerated() {
         var ref: EventHotKeyRef?
         if RegisterEventHotKey(
-          key, UInt32(controlKey | optionKey | cmdKey),
+          key.key, key.modifiers,
           EventHotKeyID(signature: 0x5344_4941, id: UInt32(i)), GetApplicationEventTarget(), 0, &ref
         ) == noErr, let ref {
           hotkeys.append(ref)
+          registered.insert(i)
         }
       }
     }
@@ -174,6 +204,7 @@ final class Studio: NSObject, ObservableObject {
     Task { @MainActor in await handle(i) }
   }
   @MainActor func handle(_ i: Int) async {
+    guard recording == nil, slots.indices.contains(i) else { return }
     if i == 7 {
       show()
       return
@@ -190,7 +221,7 @@ final class Studio: NSObject, ObservableObject {
     let ds = screens().filter { d in
       (target == 0 ? d == pointer : target == 1 ? builtin(d) : !builtin(d))
     }
-    guard let d = ds.first else {
+    guard let d = ds.count == 1 ? ds.first : ds.first(where: { $0 == pointer }) else {
       status = "目标屏幕未连接"
       return
     }
@@ -206,6 +237,7 @@ final class Studio: NSObject, ObservableObject {
       let code: UInt8 = light ? 16 : 98
       actual = await getDDC(d, code, delta: delta)
     }
+    if hud, let actual { LevelHUD.shared.display(d, light: light, value: actual) }
     status =
       (builtin(d) ? "内建" : "外接") + (light ? "亮度" : "音量") + (actual.map { " · \($0)%" } ?? "调整失败")
   }
@@ -251,6 +283,7 @@ final class Studio: NSObject, ObservableObject {
     }
     for d in screens() {
       let k = screenKey(d)
+      guard screens().filter({ screenKey($0) == k }).count == 1 else { continue }
       guard only?.contains(k) ?? true, let v = scenes[i][k], let old = CGDisplayCopyDisplayMode(d),
         !v.matches(old)
       else { continue }
@@ -281,6 +314,10 @@ final class Studio: NSObject, ObservableObject {
     var count = 0
     for d in screens() {
       let k = screenKey(d)
+      guard screens().filter({ screenKey($0) == k }).count == 1 else {
+        failed.insert(k)
+        continue
+      }
       guard only?.contains(k) ?? true, let v = scenes[i][k], let old = CGDisplayCopyDisplayMode(d)
       else { continue }
       count += 1
@@ -364,7 +401,7 @@ struct Preferences: View {
           }.buttonStyle(.plain)
         }
         Spacer()
-        Text("ScreenDial   3.2").font(.caption).foregroundStyle(.secondary)
+        Text("ScreenDial   3.3").font(.caption).foregroundStyle(.secondary)
       }.padding(16).padding(.top, 32).frame(width: 174).background(.regularMaterial)
       Divider()
       VStack(alignment: .leading, spacing: 14) {
@@ -403,19 +440,35 @@ struct Preferences: View {
           Stepper("每次调整 \(model.step)%", value: $model.step, in: 1...15).onChange(of: model.step) {
             model.save()
           }
+          Toggle("在目标屏幕显示亮度和音量", isOn: $model.hud).onChange(of: model.hud) { model.save() }
           GroupBox {
-            VStack(spacing: 15) {
-              ForEach(["亮度增减", "音量增减", "办公 / 阅读 / 影音", "打开设置"].indices, id: \.self) { i in
-                HStack {
-                  Text(["亮度增减", "音量增减", "办公 / 阅读 / 影音", "打开设置"][i])
-                  Spacer()
-                  Text("⌃ ⌥ ⌘  " + ["↑  /  ↓", "→  /  ←", "1  /  2  /  3", ","][i]).bold()
+            Grid(horizontalSpacing: 16, verticalSpacing: 10) {
+              ForEach(0..<4, id: \.self) { row in
+                GridRow {
+                  ForEach(0..<2, id: \.self) { col in
+                    let i = row * 2 + col
+                    HStack {
+                      Text(Shortcut.titles[i]).font(.callout)
+                      Spacer()
+                      Button(model.recording == i ? "请按键…" : model.slots[i].title) {
+                        model.record(i)
+                      }.frame(minWidth: 88)
+                    }
+                  }
                 }
               }
-            }.padding(10)
+            }.padding(8)
           }
-          Text(model.binding).foregroundStyle(.secondary)
-          Text("音量仅控制内置扬声器或屏幕扬声器，不切换音频输出。").font(.callout)
+          HStack {
+            Text(model.binding).foregroundStyle(.secondary)
+            Spacer()
+            Button("恢复默认快捷键") {
+              model.stopRecording()
+              model.slots = Shortcut.defaults
+              model.bind()
+              model.save()
+            }
+          }
         } else {
           GroupBox {
             VStack(alignment: .leading, spacing: 20) {
@@ -439,6 +492,6 @@ struct Preferences: View {
         Divider()
         Label(model.status, systemImage: "info.circle").foregroundStyle(.secondary)
       }.padding(26).padding(.top, 16).frame(maxWidth: .infinity, alignment: .leading)
-    }.frame(width: 730, height: 510).ignoresSafeArea()
+    }.frame(width: 760, height: 540).ignoresSafeArea()
   }
 }

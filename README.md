@@ -1,49 +1,78 @@
+<div align="center">
+
 # ScreenDial
 
-A native macOS menu bar utility for HiDPI display modes, monitor controls and saved presets. Swift, AppKit and SwiftUI. Chinese interface.
+**在 Mac 菜单栏调节每块屏幕**
 
-**Source available under [MIT-No-Claude 2.0 (draft)](LICENSE). Use with Claude, including Claude Code, is prohibited without written authorization.** This is a restricted license, not standard MIT.
+[![Build](https://github.com/vlv-squid/ScreenDial/actions/workflows/release.yml/badge.svg)](https://github.com/vlv-squid/ScreenDial/actions/workflows/release.yml)
+![platform](https://img.shields.io/badge/macOS-Apple%20Silicon-16181d?logo=apple)
+![Swift](https://img.shields.io/badge/Swift-AppKit%20%2B%20SwiftUI-F05138?logo=swift&logoColor=white)
+
+[下载最新版本](https://github.com/vlv-squid/ScreenDial/releases/latest) · [构建指南](#本地构建) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/vlv-squid/ScreenDial/issues/new/choose)
+
+<img src="docs/presets.png" width="760" alt="ScreenDial 设置窗口，按屏幕保存办公、阅读及影音参数">
+
+</div>
+
+在菜单栏切换 HiDPI 和刷新率，用键盘调节鼠标所在屏幕的亮度和音量。为办公、阅读和影音分别保存一套双屏配置，唤醒时恢复选定的预设。
+
+| 亮度反馈 | 音量反馈 |
+|:--:|:--:|
+| ![外屏亮度浮窗](docs/brightness.png) | ![外屏音量浮窗](docs/sound.png) |
+
+浮窗出现在目标屏幕底部，约 1.25 秒后隐藏。它不会接收点击或抢走当前应用的键盘焦点。
+
+## 快速开始
+
+1. 从 [Releases](https://github.com/vlv-squid/ScreenDial/releases) 下载 Apple Silicon 压缩包和校验文件。在同一目录运行 `shasum -a 256 -c SHA256SUMS`。
+2. 退出旧版后将解压的 ScreenDial.app 移至「应用程序」。应用采用临时签名，未在 Apple 公证。也可以审阅源码后本地构建。
+3. 点击菜单栏的屏幕图标，展开显示器名称。首次连接外屏时，等待读取 DDC/CI 参数。
+4. 在「ScreenDial 设置 → 键盘快捷键」点击要替换的组合，按下新组合或 F 键，Esc 取消。用「自动恢复」选择唤醒和重连策略。
+
+<div align="center">
+<img src="docs/shortcuts.png" width="720" alt="快捷键录制、控制目标、调节步长和 HUD 开关">
+</div>
+
+| 默认快捷键 | 功能 |
+| --- | --- |
+| ⌃⌥⌘ ↑ / ↓ | 增减亮度 |
+| ⌃⌥⌘ ← / → | 降低或提高音量 |
+| ⌃⌥⌘ 1 / 2 / 3 | 办公、阅读、影音 |
+| ⌃⌥⌘ , | 打开设置 |
 
 ## 本地构建
 
-在 Apple Silicon Mac 上安装 Xcode Command Line Tools。开发环境为 macOS 27、Swift 6.4，旧版 SDK 未验证。无第三方依赖。
+Apple Silicon，构建目标 macOS 15+。开发环境为 macOS 27、Swift 6.4。安装 Xcode Command Line Tools 后执行以下命令，无需第三方运行库。
 
 ```sh
+git clone https://github.com/vlv-squid/ScreenDial.git
+cd ScreenDial
 zsh test.sh
 zsh build.sh
 open ScreenDial.app
 ```
 
-测试检查预设合并、零值保留、序列化，并执行一次只读屏幕参数采集。构建使用本机临时签名，未公证。需要登录启动时，将应用拷贝到「应用程序」，在「系统设置 → 通用 → 登录项」添加它。
-
-## 使用
-
-点击菜单栏显示器图标，点击屏幕名称展开控制。HiDPI 滑块只在当前刷新率下选择已有模式。选择「ScreenDial 设置」保存办公、阅读、影音三套预设，或调整恢复目标和快捷键步长。默认唤醒后恢复办公预设，重连时仅恢复重新接入的屏幕。自动恢复涉及分辨率变化时须在 15 秒内确认，否则尝试回滚。
-
-| 快捷键 | 操作 |
-| --- | --- |
-| ⌃⌥⌘ ↑ ↓ | 调整亮度 |
-| ⌃⌥⌘ ← → | 调整音量 |
-| ⌃⌥⌘ 1 2 3 | 应用办公、阅读、影音预设 |
-| ⌃⌥⌘ , | 打开设置 |
-
 ## 兼容性与恢复
 
-- 系统模式由 CoreGraphics 枚举。额外生成系统级 HiDPI 档位仅开放给代码中已验证的两组型号，不能据此保证同型号的所有设备均兼容。
-- 自定义配置需要管理员授权，会替换对应型号的显示覆盖文件，并影响同型号屏幕。首次写入会备份到 `/Library/Application Support/ScreenDial`。如需还原，请在卸载前从「显示模式 → 缩放与自定义 HiDPI → 恢复原配置」操作并重启。常规切换无需管理员权限。
-- DDC/CI 仅在单外屏和单个可识别的外接服务上启用。扩展坞、转接器和显示器固件会影响兼容性。预设及快捷键仅支持满量程 100 的 DDC 参数。
-- 硬件亮度和 DDC 使用未公开接口，macOS 更新后可能失效。内屏对比度使用软件曲线，可能受其他色彩工具影响。内屏音量对应内置扬声器。
-- 预设和偏好保存在本机。反馈问题时请提供 macOS 版本、显示器型号、连接方式及复现步骤，避免上传系统备份、序列号或完整偏好文件。
-- 实际睡眠、热插拔、多型号兼容仍需更多验证。自动恢复不符合预期时可在独立设置窗口关闭。
+| 功能 | 范围 |
+|---|---|
+| HiDPI / 刷新率 | 由系统枚举。切换分辨率后请在 15 秒内确认，否则尝试恢复。 |
+| 外屏 DDC/CI | 按厂商、产品和序列号匹配。遇到标识重复或无法确定目标时跳过硬件写入。单外屏已实测，多外屏只做了匹配逻辑测试。 |
+| 亮度和音量 | 内屏音量控制内置扬声器，不切换音频输出。外屏需要开启 DDC/CI，部分扩展坞无法转发。预设及快捷键仅支持满量程 100。 |
+| 自动恢复 | 默认恢复办公预设。可单独关闭唤醒与重连恢复。实际睡眠、热插拔仍需更多验证。 |
 
-## 3.2
+**自定义 HiDPI** 仅开放给代码中验证过的两组型号。安装需管理员授权，会替换对应型号的显示覆盖文件，影响同型号屏幕。首次写入会备份到 `/Library/Application Support/ScreenDial`。如需还原，请在卸载前从「显示模式 → 缩放与自定义 HiDPI → 恢复原配置」操作并重启。日常切换已有模式无需管理员权限。
 
-外屏滑块合并重复请求，保留最后一次有效读数。首次读取时显示加载状态，读取失败后最多重试三次。显示模式列表按需生成，在显示配置变化后清除缓存。
+硬件控制依赖非公开接口，系统更新后可能失效。内屏对比度使用软件曲线，可能与色彩管理工具冲突。预设和偏好均保存在本机。
 
-## 3.1
+## 开发与发布
 
-将预设和快捷键的 DDC 操作移出主线程。保留读取失败的旧参数。预设切换分辨率时先确认再应用其他参数。新增通用宽高比筛选和单外屏检测。
+- 提交前运行 `zsh test.sh`。该脚本不会写入显示器。通过 `zsh package.sh` 在 dist 目录生成应用 ZIP 和 SHA256SUMS。
+- 拉取请求仅测试和构建。维护者在主分支更新 VERSION 与 CHANGELOG.md 后，GitHub Actions 验证构建并发布对应版本，已有版本跳过。也可从 Actions 页面手动触发。
+- 提交问题时请注明设备和连接方式，隐去序列号等个人信息。
 
 ## License
 
-Copyright (c) 2026 vlv-squid. [MNC-2.0 draft text source](https://github.com/Lucas8888-admin/MIT-No-Claude/blob/HEAD/LICENSE). See [LICENSE](LICENSE) for the complete terms.
+**Source available under [MIT-No-Claude 2.0 (draft)](LICENSE). Use with Claude, including Claude Code, is prohibited without written authorization.** This is a restricted license, not standard MIT.
+
+Copyright (c) 2026 vlv-squid. [MNC-2.0 draft source](https://github.com/Lucas8888-admin/MIT-No-Claude/blob/HEAD/LICENSE).
