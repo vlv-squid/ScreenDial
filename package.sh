@@ -5,8 +5,21 @@ v=$(cat VERSION)
 echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
 zsh build.sh
 codesign --verify --strict --deep ScreenDial.app
+rm -rf dist
 mkdir -p dist
-name="ScreenDial-$v-$(uname -m).zip"
-ditto -c -k --keepParent --norsrc ScreenDial.app "dist/$name"
+arch=$(uname -m)
+zip_name="ScreenDial-$v-$arch.zip"
+dmg_name="ScreenDial-$v-$arch.dmg"
+ditto -c -k --keepParent --norsrc ScreenDial.app "dist/$zip_name"
+
+stage=".build/dmg-stage"
+rm -rf "$stage"
+mkdir -p "$stage"
+ditto ScreenDial.app "$stage/ScreenDial.app"
+ln -s /Applications "$stage/Applications"
+cp LICENSE "$stage/LICENSE"
+hdiutil create -volname "ScreenDial $v" -srcfolder "$stage" -ov -format UDZO "dist/$dmg_name"
+rm -rf "$stage"
+
 cp CHANGELOG.md dist/
-(cd dist; shasum -a 256 "$name" > SHA256SUMS; shasum -a 256 -c SHA256SUMS)
+(cd dist; shasum -a 256 "$dmg_name" "$zip_name" > SHA256SUMS; shasum -a 256 -c SHA256SUMS)

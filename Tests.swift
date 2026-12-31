@@ -40,7 +40,225 @@ sample.finish(nil)
 precondition(bar.isEnabled && bar.doubleValue == 75)
 sample.finish((61, 100))
 precondition(bar.isEnabled && bar.doubleValue == 61 && sample.failures == 0)
-print("PASS: loading, valid zero, failed readback, recovery")
+sample.syncFromHardware(42, max: 100)
+precondition(bar.doubleValue == 42 && sample.failures == 0)
+print("PASS: loading, valid zero, failed readback, recovery, external sync")
+
+// Percentage / raw DDC scaling for non-100 maximums
+precondition(Hardware.percent(from: 0, max: 255) == 0)
+precondition(Hardware.percent(from: 128, max: 255) == 50)
+precondition(Hardware.percent(from: 255, max: 255) == 100)
+precondition(Hardware.percent(from: 5, max: 0) == 0)
+precondition(Hardware.rawValue(fromPercent: 50, max: 255) == 128)
+precondition(Hardware.rawValue(fromPercent: 120, max: 63) == 63)
+precondition(Hardware.rawValue(fromPercent: -10, max: 63) == 0)
+precondition(Hardware.rawValue(fromPercent: 33, max: 100) == 33)
+print("PASS: arbitrary DDC max scaling and clamping")
+
+// Per-display preset isolation helper
+let partialOutcome = Studio.presetOutcome(
+  targets: ["builtin", "extA", "extB"],
+  available: ["builtin", "extA"],
+  modeFailed: ["extA"],
+  paramFailed: []
+)
+precondition(partialOutcome == ["extA", "extB"])
+let okOutcome = Studio.presetOutcome(
+  targets: ["builtin", "extA"],
+  available: ["builtin", "extA"],
+  modeFailed: [],
+  paramFailed: []
+)
+precondition(okOutcome.isEmpty)
+print("PASS: per-display preset failure isolation")
+
+// Recording pause/resume restores hotkeys cleanly when disabled/enabled
+let prevKeys = Studio.shared.keys
+Studio.shared.keys = false
+Studio.shared.record(0)
+precondition(Studio.shared.recording == 0 && Studio.shared.hotkeys.isEmpty)
+Studio.shared.stopRecording()
+precondition(Studio.shared.recording == nil && Studio.shared.hotkeys.isEmpty)
+Studio.shared.keys = prevKeys
+print("PASS: hotkey recording pause/resume state")
+
+// Native media key parsing and routing (zero hardware access)
+precondition(MediaKeyEvent.parse(subtype: 8, data1: (2 << 16) | (0x0A << 8)) == MediaKeyEvent(kind: .brightnessUp, isDown: true, isRepeat: false))
+precondition(MediaKeyEvent.parse(subtype: 8, data1: (3 << 16) | (0x0B << 8) | 1) == MediaKeyEvent(kind: .brightnessDown, isDown: false, isRepeat: true))
+precondition(MediaKeyEvent.parse(subtype: 8, data1: (7 << 16) | (0x0A << 8))?.kind == .mute)
+precondition(MediaKeyEvent.parse(subtype: 1, data1: (2 << 16) | (0x0A << 8)) == nil)
+let sampleDisplays: [(id: UInt32, key: String, builtin: Bool)] = [
+  (1, "builtin", true), (2, "ext-a", false), (3, "ext-b", false),
+]
+precondition(MediaKeyRouter.route(kind: .brightnessUp, mode: 0, fixedKey: "", pointerDisplay: 1, displays: sampleDisplays, duplicates: []) == .passThrough)
+precondition(MediaKeyRouter.route(kind: .brightnessUp, mode: 0, fixedKey: "", pointerDisplay: 2, displays: sampleDisplays, duplicates: []) == .intercept([2]))
+precondition(MediaKeyRouter.route(kind: .brightnessDown, mode: 0, fixedKey: "", pointerDisplay: 2, displays: sampleDisplays, duplicates: ["ext-a"]) == .passThrough)
+precondition(MediaKeyRouter.route(kind: .soundUp, mode: 1, fixedKey: "ext-b", pointerDisplay: 1, displays: sampleDisplays, duplicates: []) == .intercept([3]))
+precondition(MediaKeyRouter.route(kind: .soundUp, mode: 1, fixedKey: "builtin", pointerDisplay: 1, displays: sampleDisplays, duplicates: []) == .passThrough)
+precondition(MediaKeyRouter.route(kind: .brightnessUp, mode: 2, fixedKey: "", pointerDisplay: 1, displays: sampleDisplays, duplicates: ["ext-b"]) == .intercept([1, 2]))
+print("PASS: native media key parsing and multi-display routing")
+
+// Updater version comparison, release parsing, and SHA256 lookup
+precondition(UpdaterCore.isNewer("3.4.0", than: "3.3.0"))
+precondition(UpdaterCore.isNewer("v3.10.0", than: "3.9.9"))
+precondition(!UpdaterCore.isNewer("3.3.0", than: "3.3.0"))
+precondition(!UpdaterCore.isNewer("3.2.9", than: "3.3.0"))
+let releaseJSON = """
+{
+  "tag_name": "v3.4.0",
+  "html_url": "https://github.com/vlv-squid/ScreenDial/releases/tag/v3.4.0",
+  "body": "Release notes",
+  "assets": [
+    {"name": "ScreenDial-3.4.0-arm64.zip", "browser_download_url": "https://example.com/ScreenDial-3.4.0-arm64.zip"},
+    {"name": "ScreenDial-3.4.0-arm64.dmg", "browser_download_url": "https://example.com/ScreenDial-3.4.0-arm64.dmg"},
+    {"name": "SHA256SUMS", "browser_download_url": "https://example.com/SHA256SUMS"},
+    {"name": "insecure.zip", "browser_download_url": "http://example.com/insecure.zip"}
+  ]
+}
+""".data(using: .utf8)!
+let parsedRelease = UpdaterCore.parseRelease(json: releaseJSON, arch: "arm64")
+precondition(parsedRelease?.version == "3.4.0")
+precondition(parsedRelease?.zipURL?.lastPathComponent == "ScreenDial-3.4.0-arm64.zip")
+precondition(parsedRelease?.dmgURL?.lastPathComponent == "ScreenDial-3.4.0-arm64.dmg")
+precondition(parsedRelease?.sumsURL?.lastPathComponent == "SHA256SUMS")
+let fakeHash = String(repeating: "a", count: 64)
+let sumsText = "\(fakeHash)  ScreenDial-3.4.0-arm64.zip\n"
+precondition(UpdaterCore.expectedSHA256(for: "ScreenDial-3.4.0-arm64.zip", in: sumsText) == fakeHash)
+precondition(UpdaterCore.expectedSHA256(for: "other.zip", in: sumsText) == nil)
+print("PASS: updater version compare, release parsing, SHA256 lookup")
+
+// Universal HiDPI profile derivation & verified regression guards
+let vExt = Profile.derive(vendor: 19083, product: 0, pixelWidth: 0, pixelHeight: 0)!
+precondition(vExt.verified && vExt.x == 8 && vExt.y == 5 && vExt.low == 1152 && vExt.high == 2560 && vExt.step == 16)
+let vIn = Profile.derive(vendor: 1552, product: 41058, pixelWidth: 0, pixelHeight: 0)!
+precondition(vIn.verified && vIn.x == 20 && vIn.y == 13 && vIn.low == 1120 && vIn.high == 2560 && vIn.step == 20)
+let p4k = Profile.derive(vendor: 4268, product: 1234, pixelWidth: 3840, pixelHeight: 2160)!
+precondition(!p4k.verified && p4k.x == 16 && p4k.y == 9 && p4k.height(1920) == 1080 && p4k.low == 1280 && p4k.high == 3840)
+let pWide = Profile.derive(vendor: 4268, product: 5678, pixelWidth: 3440, pixelHeight: 1440)!
+precondition(!pWide.verified && pWide.height(1720) == 720 && pWide.low == 1136 && pWide.high == 3440)
+let pTiny = Profile.derive(vendor: 4268, product: 9, pixelWidth: 800, pixelHeight: 600)
+precondition(pTiny == nil)
+let p4kData = try p4k.generate(1920)
+let p4kDict = try PropertyListSerialization.propertyList(from: p4kData, format: nil) as! [String: Any]
+precondition((p4kDict["scale-resolutions"] as! [Data]).contains(p4k.record([3840, 2160, 9, 0x200000])))
+print("PASS: universal HiDPI derivation (verified + 4K + ultrawide + reject invalid)")
+
+// Read-only diagnostics output stays populated and privacy-safe (no raw display keys)
+let diag = Hardware.diagnoseLines()
+precondition(diag.count == 2 && diag.allSatisfy { !$0.isEmpty })
+for d in Hardware.onlineDisplays() {
+  let k = screenKey(d)
+  if !k.isEmpty && k != "0-0-0" { precondition(!diag.joined(separator: "\n").contains(k)) }
+}
+print("PASS: privacy-safe diagnostics summary")
+
+// Burst coalescing & non-100 DDC range using mock transport (no hardware writes)
+let mockQueue = DispatchQueue(label: "ScreenDial.MockDDC")
+var mockReads = 0
+var mockWrites = [Int]()
+var mockVal = 128  // ~50% of max=255
+let mockMax = 255
+var mockResults = [Int?]()
+var coldDone = false
+let coordinator = DDCCoordinator(
+  readOp: { _, _, _ in
+    mockReads += 1
+    usleep(40000)
+    return (mockVal, mockMax)
+  },
+  writeOp: { _, _, _, raw in
+    mockWrites.append(raw)
+    usleep(40000)
+    mockVal = raw
+    return (mockVal, mockMax)
+  },
+  queue: mockQueue,
+  cacheTTL: 5.0,
+  onDeliver: { block in DispatchQueue.main.async(execute: block) }
+)
+// Cold burst: 6 rapid +5 requests must coalesce cleanly into 1 read and <= 2 writes.
+let startReads = mockReads
+let expectedFinal = 80
+for _ in 0..<6 {
+  coordinator.enqueueAdjust(
+    display: 999, identity: "mock-0-0", code: 16, delta: 5,
+    onOptimistic: { _ in },
+    onComplete: { pct in
+      mockResults.append(pct)
+      coldDone = true
+    }
+  )
+}
+let coldDeadline = Date().addingTimeInterval(3.0)
+while !coldDone && Date() < coldDeadline {
+  RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
+}
+precondition(coldDone)
+precondition(mockReads - startReads == 1)
+precondition(mockWrites.count <= 2)
+precondition(mockResults.last == expectedFinal)
+
+// Warm burst: 4 rapid -5 requests reuse fresh cache -> 0 reads, <= 2 writes, immediate optimistic feedback.
+let coldReads = mockReads - startReads
+let coldWrites = mockWrites.count
+let warmStartReads = mockReads
+let warmStartWrites = mockWrites.count
+var optimistic = [Int]()
+var warmDone = false
+var warmFinal: Int?
+for _ in 0..<4 {
+  coordinator.enqueueAdjust(
+    display: 999, identity: "mock-0-0", code: 16, delta: -5,
+    onOptimistic: { optimistic.append($0) },
+    onComplete: { pct in
+      warmFinal = pct
+      warmDone = true
+    }
+  )
+}
+let warmDeadline = Date().addingTimeInterval(3.0)
+while !warmDone && Date() < warmDeadline {
+  RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
+}
+precondition(warmDone)
+precondition(mockReads - warmStartReads == 0)
+precondition(mockWrites.count - warmStartWrites <= 2)
+precondition(optimistic == [75, 70, 65, 60])
+precondition(warmFinal == 60)
+
+// Test failure clearing pending queue without retry storm
+var failWrites = 0
+var failDone = false
+var failFinal: Int? = 999
+let failing = DDCCoordinator(
+  readOp: { _, _, _ in (50, 100) },
+  writeOp: { _, _, _, _ in
+    failWrites += 1
+    usleep(30000)
+    return nil
+  },
+  queue: mockQueue,
+  cacheTTL: 5.0,
+  onDeliver: { block in DispatchQueue.main.async(execute: block) }
+)
+for _ in 0..<4 {
+  failing.enqueueAdjust(
+    display: 998, identity: "fail-0-0", code: 16, delta: 5,
+    onComplete: { pct in
+      failFinal = pct
+      failDone = true
+    }
+  )
+}
+let failDeadline = Date().addingTimeInterval(3.0)
+while !failDone && Date() < failDeadline {
+  RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
+}
+precondition(failDone && failWrites == 1 && failFinal == nil)
+print(
+  "PASS: DDC burst coalescing (cold reads=\(coldReads), cold writes=\(coldWrites), warm reads=\(mockReads - warmStartReads), warm writes=\(mockWrites.count - warmStartWrites), final=\(warmFinal ?? -1)%), failure stop"
+)
+
 Task { @MainActor in
   var ticks = 0
   let beat = Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { _ in

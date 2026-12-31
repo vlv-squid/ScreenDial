@@ -10,13 +10,49 @@ extension CGDisplayMode {
   var label: String { "\(sizeLabel) · \(density) · \(hz)" }
 }
 
-class Dial: NSObject, NSMenuDelegate {
+class Dial: NSObject, NSMenuDelegate, NSWindowDelegate {
   var channels = [String: MonitorChannel]()
   var catalogs = [UInt32: [CGDisplayMode]]()
   var builders = [ObjectIdentifier: () -> Void]()
+  var symbols = [String: NSImage]()
+  var overrideCache = [String: (mtime: Date?, size: Int?, records: Set<Data>)]()
+  func symbol(_ name: String) -> NSImage? {
+    if let cached = symbols[name] { return cached }
+    guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil) else {
+      return nil
+    }
+    symbols[name] = image
+    return image
+  }
+  func overrideRecords(_ p: Profile) -> Set<Data> {
+    let attrs = try? FileManager.default.attributesOfItem(atPath: p.path)
+    let mtime = attrs?[.modificationDate] as? Date
+    let size = (attrs?[.size] as? NSNumber)?.intValue
+    if let cached = overrideCache[p.path], cached.mtime == mtime, cached.size == size {
+      return cached.records
+    }
+    let records: Set<Data>
+    if let data = try? Data(contentsOf: URL(fileURLWithPath: p.path)),
+      let dict = try? PropertyListSerialization.propertyList(from: data, format: nil)
+        as? [String: Any],
+      let blobs = dict["scale-resolutions"] as? [Data]
+    {
+      records = Set(blobs)
+    } else {
+      records = []
+    }
+    overrideCache[p.path] = (mtime, size, records)
+    return records
+  }
   @objc func invalidateCatalogs() {
     catalogs.removeAll()
-    channels.removeAll()
+    let online = Hardware.onlineDisplays()
+    let validPrefixes = Set(online.map { "\($0)-\(screenKey($0))-" })
+    channels = channels.filter { key, _ in validPrefixes.contains { key.hasPrefix($0) } }
+    DDCCoordinator.shared.prune(keeping: Set(channels.keys))
+  }
+  func windowWillClose(_ notification: Notification) {
+    if let w = notification.object as? NSWindow, w === panel { panel = nil }
   }
   var curves = [UInt32: Curve]()
   var contrast = [UInt32: Int]()
@@ -53,14 +89,17 @@ class Dial: NSObject, NSMenuDelegate {
     NotificationCenter.default.addObserver(
       self, selector: #selector(resetCurves), name: NSApplication.willTerminateNotification,
       object: nil)
+    DDCCoordinator.shared.onSync = { [weak self] key, value, max in
+      self?.channels[key]?.syncFromHardware(value, max: max)
+    }
     item.menu = menu
   }
   @discardableResult func action(
-    _ parent: NSMenu, _ title: String, _ symbol: String, _ selector: Selector?
+    _ parent: NSMenu, _ title: String, _ symbolName: String, _ selector: Selector?
   ) -> NSMenuItem {
     let row = parent.addItem(withTitle: title, action: selector, keyEquivalent: "")
     row.target = self
-    row.image = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)
+    row.image = symbol(symbolName)
     return row
   }
   func info(_ menu: NSMenu, _ title: String, _ icon: String) { action(menu, title, icon, nil) }
@@ -95,10 +134,8 @@ class Dial: NSObject, NSMenuDelegate {
     _ menu: NSMenu, _ title: String, _ d: UInt32, _ mode: CGDisplayMode, _ current: CGDisplayMode
   ) {
     let entry = menu.addItem(withTitle: title, action: #selector(change(_:)), keyEquivalent: "")
-    entry.image = NSImage(
-      systemSymbolName: title.hasSuffix("Hz")
-        ? "speedometer" : mode.density == "HiDPI" ? "sparkles" : "rectangle",
-      accessibilityDescription: nil)
+    entry.image = symbol(
+      title.hasSuffix("Hz") ? "speedometer" : mode.density == "HiDPI" ? "sparkles" : "rectangle")
     entry.target = self
     entry.representedObject = (d, mode)
     if mode.label == current.label { entry.state = .on }
@@ -121,18 +158,19 @@ class Dial: NSObject, NSMenuDelegate {
     }
     builders.removeAll()
     menu.removeAllItems()
-    for s in NSScreen.screens {
+    let activeScreens = NSScreen.screens
+    let onlineDuplicates = Hardware.onlineDuplicateKeys()
+    for s in activeScreens {
       guard let d = s.deviceDescription[.init("NSScreenNumber")] as? UInt32,
         let c = CGDisplayCopyDisplayMode(d)
       else { continue }
       let name = s.localizedName.isEmpty ? "外接显示器 \(d)" : s.localizedName
-      let builtIn = CGDisplayIsBuiltin(d) != 0
-      let key =
-        screenKey(d)
-        + (screens().filter { screenKey($0) == screenKey(d) }.count > 1 ? "-session-\(d)" : "")
+      let builtIn = builtin(d)
+      let baseKey = screenKey(d)
+      let key = baseKey + (onlineDuplicates.contains(baseKey) ? "-session-\(d)" : "")
       let closed = UserDefaults.standard.bool(forKey: "fold." + key)
       let title =
-        (builtIn ? "内建 Retina 显示屏" : (s.localizedName.isEmpty ? "外接显示器 \(d)" : name))
+        (builtIn ? "内建 Retina 显示屏" : name)
         + (CGDisplayIsMain(d) != 0 ? "  ·  主屏" : "")
       let header = action(
         menu, title + (closed ? "    ▸" : "    ▾"), builtIn ? "laptopcomputer" : "display",
@@ -145,6 +183,7 @@ class Dial: NSObject, NSMenuDelegate {
         menu.addItem(.separator())
         continue
       }
+      let profile = Profile(d)
       let list: [CGDisplayMode]
       if let cached = catalogs[d] {
         list = cached
@@ -162,7 +201,7 @@ class Dial: NSObject, NSMenuDelegate {
       }
       controls(d)
       let start = menu.items.count
-      quickScale(d, c, list)
+      quickScale(d, c, list, profile: profile)
       if start == menu.items.count { info(menu, c.label, "rectangle") }
       let fav = group(menu, "常用与收藏", "star")
       let saved = UserDefaults.standard.stringArray(forKey: "fav." + key) ?? []
@@ -170,26 +209,25 @@ class Dial: NSObject, NSMenuDelegate {
       action(
         fav, pinned ? "取消收藏当前模式" : "收藏当前模式", pinned ? "star.slash" : "star.fill", #selector(pin(_:))
       ).representedObject = ("fav." + key, c.label)
-      let usual = CGDisplayIsBuiltin(d) != 0 ? 1540 : 1728
-      if Profile(d) != nil,
+      let usual = builtIn ? 1540 : 1728
+      if let p = profile, p.verified,
         let m = list.first(where: {
-          $0.width == usual && $0.height == Profile(d)?.height(usual) && $0.density == "HiDPI"
+          $0.width == usual && $0.height == p.height(usual) && $0.density == "HiDPI"
             && $0.refreshRate == c.refreshRate
         })
       {
         choice(fav, "常用 · " + m.label, d, m, c)
       }
-      if let p = Profile(d), let data = try? Data(contentsOf: URL(fileURLWithPath: p.path)),
-        let dict = try? PropertyListSerialization.propertyList(from: data, format: nil)
-          as? [String: Any],
-        let blobs = dict["scale-resolutions"] as? [Data]
-      {
-        for m in list
-        where m.density == "HiDPI" && m.refreshRate == c.refreshRate
-          && (m.width - p.low) % (builtIn ? 20 : 16) != 0
-          && blobs.contains(p.record([2 * m.width, 2 * m.height, 9, 0x200000]))
-        {
-          choice(fav, "自定义 · " + m.label, d, m, c)
+      if let p = profile {
+        let blobs = overrideRecords(p)
+        if !blobs.isEmpty {
+          for m in list
+          where m.density == "HiDPI" && m.refreshRate == c.refreshRate
+            && (m.width - p.low) % p.step != 0
+            && blobs.contains(p.record([2 * m.width, 2 * m.height, 9, 0x200000]))
+          {
+            choice(fav, "自定义 · " + m.label, d, m, c)
+          }
         }
       }
       for m in list where !saved.isEmpty && saved.contains(m.label) {
@@ -204,6 +242,11 @@ class Dial: NSObject, NSMenuDelegate {
       }
       let scale = action(modeMenu, "缩放与自定义 HiDPI…", "slider.horizontal.3", #selector(showPanel(_:)))
       scale.representedObject = (d, list, name)
+      if let p = profile, p.hasBackup {
+        let restoreItem = action(
+          modeMenu, "一键恢复原始 HiDPI 配置…", "arrow.uturn.backward.circle", #selector(quickRestore(_:)))
+        restoreItem.representedObject = (d, name)
+      }
       let rates = group(menu, "刷新率 · " + c.hz, "waveform.path.ecg")
       for m in list where m.sizeLabel == c.sizeLabel && m.density == c.density {
         choice(rates, m.hz, d, m, c)
@@ -242,7 +285,7 @@ class Dial: NSObject, NSMenuDelegate {
                 withTitle: "\(part.first!.width) – \(part.last!.width) px", action: nil,
                 keyEquivalent: "")
               range.submenu = target
-              range.image = NSImage(systemSymbolName: "folder", accessibilityDescription: nil)
+              range.image = symbol("folder")
               if part.contains(where: { $0.label == c.label }) { range.state = .on }
             }
             for m in part { self.choice(target, m.sizeLabel, d, m, c) }
@@ -266,7 +309,7 @@ class Dial: NSObject, NSMenuDelegate {
     action(menu, "系统显示设置…", "gearshape", #selector(settings))
     menu.addItem(
       withTitle: "退出 ScreenDial", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"
-    ).image = NSImage(systemSymbolName: "power", accessibilityDescription: nil)
+    ).image = symbol("power")
     if #available(macOS 27.0, *) {
       showIcons(menu)
     }
@@ -325,15 +368,75 @@ class ScaleSlider: NSSlider {
   }
 }
 struct Profile {
-  let vendor: Int, product: Int, x: Int, y: Int, low: Int, high: Int
-  init?(_ d: UInt32) {
-    vendor = Int(CGDisplayVendorNumber(d))
-    product = Int(CGDisplayModelNumber(d))
-    switch (vendor, product) {
-    case (19083, 0): (x, y, low, high) = (8, 5, 1152, 2560)
-    case (1552, 41058): (x, y, low, high) = (20, 13, 1120, 2560)
-    default: return nil
+  let vendor: Int, product: Int, x: Int, y: Int, low: Int, high: Int, step: Int, verified: Bool
+  init(
+    vendor: Int, product: Int, x: Int, y: Int, low: Int, high: Int, step: Int, verified: Bool
+  ) {
+    self.vendor = vendor
+    self.product = product
+    self.x = x
+    self.y = y
+    self.low = low
+    self.high = high
+    self.step = step
+    self.verified = verified
+  }
+  static func gcd(_ a: Int, _ b: Int) -> Int {
+    var m = abs(a)
+    var n = abs(b)
+    while n != 0 {
+      let r = m % n
+      m = n
+      n = r
     }
+    return max(1, m)
+  }
+  static func derive(vendor: Int, product: Int, pixelWidth: Int, pixelHeight: Int) -> Profile? {
+    switch (vendor, product) {
+    case (19083, 0):
+      return Profile(
+        vendor: vendor, product: product, x: 8, y: 5, low: 1152, high: 2560, step: 16, verified: true
+      )
+    case (1552, 41058):
+      return Profile(
+        vendor: vendor, product: product, x: 20, y: 13, low: 1120, high: 2560, step: 20,
+        verified: true)
+    default: break
+    }
+    guard vendor > 0, product >= 0, pixelWidth >= 1280, pixelHeight >= 720 else { return nil }
+    let ratio = Double(pixelWidth) / Double(pixelHeight)
+    guard (1.0...4.0).contains(ratio) else { return nil }
+    let g = gcd(pixelWidth, pixelHeight)
+    let x = pixelWidth / g
+    let y = pixelHeight / g
+    let low = max(1024, (pixelWidth / 3) / 16 * 16)
+    let high = min(3840, pixelWidth / 2 * 2)
+    guard high > low else { return nil }
+    let step = pixelWidth >= 3200 ? 32 : 16
+    return Profile(
+      vendor: vendor, product: product, x: x, y: y, low: low, high: high, step: step,
+      verified: false)
+  }
+  init?(_ d: UInt32) {
+    let v = Int(CGDisplayVendorNumber(d))
+    let p = Int(CGDisplayModelNumber(d))
+    if let known = Self.derive(vendor: v, product: p, pixelWidth: 0, pixelHeight: 0) {
+      self = known
+      return
+    }
+    let modes =
+      CGDisplayCopyAllDisplayModes(
+        d, [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary) as? [CGDisplayMode]
+      ?? []
+    let nativeFlag = UInt32(kDisplayModeNativeFlag)
+    let best =
+      modes.first(where: { ($0.ioFlags & nativeFlag) != 0 && $0.pixelWidth >= 1280 })
+      ?? modes.max(by: { $0.pixelWidth * $0.pixelHeight < $1.pixelWidth * $1.pixelHeight })
+    guard let best,
+      let derived = Self.derive(
+        vendor: v, product: p, pixelWidth: best.pixelWidth, pixelHeight: best.pixelHeight)
+    else { return nil }
+    self = derived
   }
   func height(_ w: Int) -> Int { (w * y + x / 2) / x }
   var dir: String {
@@ -343,9 +446,12 @@ struct Profile {
   var backup: String {
     "/Library/Application Support/ScreenDial/" + String(vendor) + "-" + String(product)
   }
+  var hasBackup: Bool {
+    [backup, backup + ".none"].contains { FileManager.default.fileExists(atPath: $0) }
+  }
   func generate(_ w: Int) throws -> Data {
     guard (low...high).contains(w), w % 2 == 0 else { throw CocoaError(.fileWriteUnknown) }
-    var widths = Set(stride(from: low, through: high, by: vendor == 1552 ? 20 : 16))
+    var widths = Set(stride(from: low, through: high, by: step))
     widths.insert(w)
     // Use 8-byte big-endian dimensions and an explicit HiDPI record at 2×.
     var blobs = [Data]()
@@ -429,7 +535,7 @@ extension Dial {
       $0.density == "HiDPI" && $0.refreshRate == c.refreshRate
         && abs(Double($0.height) / Double($0.width) - Double(c.height) / Double(c.width)) < 0.001
     }
-    if let p = Profile(d) {
+    if let p = Profile(d), p.verified {
       options = modes.filter {
         $0.density == "HiDPI" && $0.refreshRate == c.refreshRate && p.height($0.width) == $0.height
       }
@@ -443,6 +549,7 @@ extension Dial {
       contentRect: NSRect(x: 0, y: 0, width: 470, height: 340), styleMask: [.titled, .closable],
       backing: .buffered, defer: false)
     panel = win
+    win.delegate = self
     win.isReleasedWhenClosed = false
     win.title = "ScreenDial   /   " + name
     func put(_ v: NSView, _ x: Int, _ y: Int, _ w: Int, _ h: Int = 24) {
@@ -465,20 +572,24 @@ extension Dial {
     line.boxType = .separator
     put(line, 24, 166, 422, 1)
     if let p = Profile(d) {
-      put(NSTextField(labelWithString: "生成独立 HiDPI 配置"), 24, 128, 280)
+      put(
+        NSTextField(
+          labelWithString: p.verified ? "生成独立 HiDPI 配置（已验证型号）" : "生成通用 HiDPI 配置（实验性）"), 24, 128, 340)
       input.stringValue = String(min(p.high, max(p.low, c.width / 2 * 2)))
       put(input, 24, 92, 90)
       put(NSTextField(labelWithString: "逻辑宽度 \(p.low)–\(p.high)，步长 2，高度按比例计算"), 123, 91, 330)
       put(
         NSButton(title: "生成并安装…", target: self, action: #selector(installProfile)), 20, 40, 140, 34)
       let restore = NSButton(title: "恢复原配置…", target: self, action: #selector(restoreProfile))
-      restore.isEnabled = [p.backup, p.backup + ".none"].contains {
-        FileManager.default.fileExists(atPath: $0)
-      }
+      restore.isEnabled = p.hasBackup
       put(restore, 300, 40, 150, 34)
-      put(NSTextField(labelWithString: "系统级配置 · 需要管理员授权和重启 · 相同型号共用"), 24, 9, 435)
+      put(
+        NSTextField(
+          labelWithString: p.verified
+            ? "系统级配置 · 需要管理员授权和重启 · 相同型号共用"
+            : "按原生比例 \(p.x):\(p.y) 派生 · 首次写入自动备份，可随时恢复"), 24, 9, 435)
     } else {
-      put(NSTextField(labelWithString: "此型号暂仅支持已有模式。"), 24, 100, 420)
+      put(NSTextField(labelWithString: "无法从当前模式推导比例，暂仅支持已有模式。"), 24, 100, 420)
     }
     updatePreview()
     win.center()
@@ -509,6 +620,11 @@ extension Dial {
       slider.doubleValue = Double(c.width)
       updatePreview()
     }
+  }
+  @objc func quickRestore(_ sender: NSMenuItem) {
+    guard let (d, _) = sender.representedObject as? (UInt32, String) else { return }
+    display = d
+    configure(true)
   }
   @objc func restoreProfile() { configure(true) }
   @objc func installProfile() { configure(false) }
@@ -558,10 +674,13 @@ final class QuickScale: NSSlider {
   }
 }
 extension Dial {
-  func quickScale(_ d: UInt32, _ c: CGDisplayMode, _ list: [CGDisplayMode]) {
+  func quickScale(
+    _ d: UInt32, _ c: CGDisplayMode, _ list: [CGDisplayMode], profile: Profile? = nil
+  ) {
+    let p = profile ?? Profile(d)
     let modes = list.filter { m in
       guard m.density == "HiDPI", m.refreshRate == c.refreshRate, m.width > 0 else { return false }
-      if let p = Profile(d) {
+      if let p, p.verified {
         return p.height(m.width) == m.height && (p.low...p.high).contains(m.width)
       }
       return abs(Double(m.height) / Double(m.width) - Double(c.height) / Double(c.width)) < 0.001
@@ -609,6 +728,10 @@ extension Dial {
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let dial = Dial()
+if CommandLine.arguments.contains("--diagnose") {
+  for line in Hardware.diagnoseLines() { print(line) }
+  exit(0)
+}
 if CommandLine.arguments.contains("--check") {
   dial.menuNeedsUpdate(dial.menu)
   func flatten(_ menu: NSMenu) -> [NSMenuItem] {
@@ -622,7 +745,7 @@ if CommandLine.arguments.contains("--check") {
     guard let (d, _, name) = entry.representedObject as? (UInt32, [CGDisplayMode], String),
       let p = Profile(d)
     else { continue }
-    let w = p.vendor == 1552 ? 1552 : 1736
+    let w = p.verified ? (p.vendor == 1552 ? 1552 : 1736) : ((p.low + p.high) / 2 / 2 * 2)
     let bars = dial.menu.items.flatMap { $0.view?.subviews ?? [] }.compactMap { $0 as? QuickScale }
       .filter { $0.screenID == d }
     for bar in bars {
@@ -633,11 +756,13 @@ if CommandLine.arguments.contains("--check") {
     let data = try p.generate(w)
     let dict = try PropertyListSerialization.propertyList(from: data, format: nil) as! [String: Any]
     let records = dict["scale-resolutions"] as! [Data]
-    let base = p.vendor == 1552 ? 1540 : 1728
-    precondition(records.contains(p.record([base * 2, p.height(base) * 2, 9, 0x200000])))
+    if p.verified {
+      let base = p.vendor == 1552 ? 1540 : 1728
+      precondition(records.contains(p.record([base * 2, p.height(base) * 2, 9, 0x200000])))
+    }
     precondition(records.contains(p.record([w * 2, p.height(w) * 2, 9, 0x200000])))
     precondition((try? p.generate(Int.max)) == nil)
-    print(name, w, p.height(w), records.count)
+    print(name, p.verified ? "verified" : "universal", w, p.height(w), records.count)
     if CommandLine.arguments.contains("--export-test") {
       try data.write(to: URL(fileURLWithPath: "test-\(p.vendor).plist"))
     }

@@ -16,7 +16,7 @@ PLIST
 mkdir -p ScreenDial.app/Contents/Resources .build/ScreenDial.iconset
 swift Icon.swift .build/ScreenDial.iconset
 iconutil -c icns .build/ScreenDial.iconset -o ScreenDial.app/Contents/Resources/ScreenDial.icns
-cat Hardware.swift Controls.swift Studio.swift ScreenDial.swift > .build/main.swift
+cat Hardware.swift Controls.swift MediaKeys.swift Updater.swift Studio.swift ScreenDial.swift > .build/main.swift
 swiftc -O .build/main.swift -o ScreenDial.app/Contents/MacOS/ScreenDial
 cp LICENSE ScreenDial.app/Contents/Resources/LICENSE
 codesign --force --sign - ScreenDial.app

@@ -1,33 +1,61 @@
 <div align="center">
 
+<img src="docs/icon.png" width="116" height="116" alt="ScreenDial App Icon">
+
 # ScreenDial
 
-**在 Mac 菜单栏调节每块屏幕**
+**轻量、原生、零第三方依赖的 macOS 菜单栏显示器管理工具**
 
 [![Build](https://github.com/vlv-squid/ScreenDial/actions/workflows/release.yml/badge.svg)](https://github.com/vlv-squid/ScreenDial/actions/workflows/release.yml)
-![platform](https://img.shields.io/badge/macOS-Apple%20Silicon-16181d?logo=apple)
+![Platform](https://img.shields.io/badge/macOS-15%2B%20%7C%20Apple%20Silicon-16181d?logo=apple)
 ![Swift](https://img.shields.io/badge/Swift-AppKit%20%2B%20SwiftUI-F05138?logo=swift&logoColor=white)
+![License](https://img.shields.io/badge/License-MNC--2.0%20Draft-6e5494)
 
-[下载最新版本](https://github.com/vlv-squid/ScreenDial/releases/latest) · [构建指南](#本地构建) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/vlv-squid/ScreenDial/issues/new/choose)
+[下载 DMG 安装包](https://github.com/vlv-squid/ScreenDial/releases/latest) · [功能亮点](#核心功能) · [本地构建](#本地构建) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/vlv-squid/ScreenDial/issues/new/choose)
+
+<br>
 
 <img src="docs/presets.png" width="760" alt="ScreenDial 设置窗口，按屏幕保存办公、阅读及影音参数">
 
 </div>
 
-在菜单栏切换 HiDPI 和刷新率，用键盘调节鼠标所在屏幕的亮度和音量。为办公、阅读和影音分别保存一套双屏配置，唤醒时恢复选定的预设。
+---
 
-| 亮度反馈 | 音量反馈 |
-|:--:|:--:|
-| ![外屏亮度浮窗](docs/brightness.png) | ![外屏音量浮窗](docs/sound.png) |
+在菜单栏切换 HiDPI 与刷新率，用 **原生 F1/F2/F10–F12 功能键** 或自定义快捷键调节每块屏幕的亮度与音量；为办公、阅读、影音分别保存双屏配置，并在唤醒或重连后自动恢复。
 
-浮窗出现在目标屏幕底部，约 1.25 秒后隐藏。它不会接收点击或抢走当前应用的键盘焦点。
+## 核心功能
 
-## 快速开始
+| 类别 | 能力 |
+| --- | --- |
+| **显示模式 & HiDPI** | 菜单栏连续缩放滑块、HiDPI / 标准切换、刷新率切换、常用分辨率收藏、切换后 **15 秒确认与自动回滚**、**通用 HiDPI 配置派生**（首次写入自动备份，支持一键恢复） |
+| **硬件控制** | 内屏亮度 / 软件对比度 / 内置扬声器音量；外屏 DDC/CI 亮度、对比度与音量，支持 **高频突发指令合并**、任意满量程换算及滚轮微调 |
+| **原生功能键 & 快捷键** | 可选接管 `F1/F2/F10–F12`（鼠标所在外屏、固定显示器、多屏同步），内屏默认保留系统原生控制；另备可自由录制的全局快捷键（含冲突检测与暂停拦截） |
+| **HUD 与预设恢复** | 目标屏幕底部原生材质 HUD（不抢焦点、不拦截点击）；办公 / 阅读 / 影音预设按屏隔离失败重试，唤醒与重连自动恢复 |
+| **轻量与安全更新** | 零第三方依赖原生 Swift 构建；内置 GitHub Releases 自动更新检查、进度下载、**SHA256 与签名校验**、原子替换与失败回滚 |
 
-1. 从 [Releases](https://github.com/vlv-squid/ScreenDial/releases) 下载 Apple Silicon 压缩包和校验文件。在同一目录运行 `shasum -a 256 -c SHA256SUMS`。
-2. 退出旧版后将解压的 ScreenDial.app 移至「应用程序」。应用采用临时签名，未在 Apple 公证。也可以审阅源码后本地构建。
-3. 点击菜单栏的屏幕图标，展开显示器名称。首次连接外屏时，等待读取 DDC/CI 参数。
-4. 在「ScreenDial 设置 → 键盘快捷键」点击要替换的组合，按下新组合或 F 键，Esc 取消。用「自动恢复」选择唤醒和重连策略。
+<div align="center">
+
+| 亮度 HUD | 音量 HUD |
+| :---: | :---: |
+| <img src="docs/brightness.png" width="320" alt="外屏亮度浮窗"> | <img src="docs/sound.png" width="320" alt="外屏音量浮窗"> |
+
+</div>
+
+## 安装与快速开始
+
+### 方式一：DMG 安装包（推荐）
+
+1. 前往 [Releases](https://github.com/vlv-squid/ScreenDial/releases/latest) 下载 `ScreenDial-<version>-arm64.dmg` 与 `SHA256SUMS`。
+2. （可选）校验下载完整性：
+   ```sh
+   shasum -a 256 -c SHA256SUMS --ignore-missing
+   ```
+3. 打开 DMG，将 **ScreenDial.app** 拖入 **Applications**（升级前请先退出旧版）。
+4. 若提示未公证（当前为临时签名），在「系统设置 → 隐私与安全性」中放行，或审阅源码后本地构建。
+
+> Release 中同时提供 `ScreenDial-<version>-arm64.zip`，用于应用内自动更新与免挂载升级。
+
+### 方式二：快捷键与权限
 
 <div align="center">
 <img src="docs/shortcuts.png" width="720" alt="快捷键录制、控制目标、调节步长和 HUD 开关">
@@ -35,41 +63,46 @@
 
 | 默认快捷键 | 功能 |
 | --- | --- |
-| ⌃⌥⌘ ↑ / ↓ | 增减亮度 |
-| ⌃⌥⌘ ← / → | 降低或提高音量 |
-| ⌃⌥⌘ 1 / 2 / 3 | 办公、阅读、影音 |
-| ⌃⌥⌘ , | 打开设置 |
+| `⌃⌥⌘ ↑ / ↓` | 增减亮度 |
+| `⌃⌥⌘ ← / →` | 降低或提高音量 |
+| `⌃⌥⌘ 1 / 2 / 3` | 办公 / 阅读 / 影音预设 |
+| `⌃⌥⌘ ,` | 打开设置 |
+
+- **原生功能键（F1/F2/F10–F12）**：默认关闭。在「ScreenDial 设置 → 键盘快捷键」开启后，按引导授予「辅助功能」权限即可；鼠标停在内屏时默认保留 macOS 原生响应，避免重复调节。
+
+## 兼容性与恢复
+
+| 功能 | 说明 |
+| --- | --- |
+| **外屏 DDC/CI** | 按厂商、产品和序列号与 `DCPAVServiceProxy` 唯一匹配；检测到重复标识或镜像冲突时自动暂停写入。单外屏已实测，多外屏已完成匹配与路由模拟测试，仍欢迎更多实机反馈。 |
+| **自定义 / 通用 HiDPI** | 两组验证型号使用精确档案；其余型号按原生显示比例（`gcd`）派生实验性配置。写入 `/Library/Displays` 需管理员授权与重启，**首次写入自动备份至 `/Library/Application Support/ScreenDial`**，可从「显示模式 → 一键恢复原始 HiDPI 配置…」还原。 |
+| **色彩与接口** | 硬件亮度/音量依赖非公开 `DisplayServices` / `IOAVService` 接口；内屏软件对比度修改 Gamma 曲线，可能与夜览或色彩管理工具冲突。 |
+| **更新与签名** | 当前使用临时签名（未 Apple 公证）。应用内更新会严格校验 `SHA256SUMS`、包标识、版本号与 `codesign --verify --strict --deep`。未来接入 Developer ID 后可平滑迁移至 Sparkle 2 EdDSA 更新。 |
 
 ## 本地构建
 
-Apple Silicon，构建目标 macOS 15+。开发环境为 macOS 27、Swift 6.4。安装 Xcode Command Line Tools 后执行以下命令，无需第三方运行库。
+环境要求：Apple Silicon、macOS 15+、Xcode Command Line Tools（开发验证于 macOS 27、Swift 6.4）。
 
 ```sh
 git clone https://github.com/vlv-squid/ScreenDial.git
 cd ScreenDial
-zsh test.sh
-zsh build.sh
+zsh test.sh        # 零硬件写入回归测试
+zsh build.sh       # 编译并临时签名 ScreenDial.app
+zsh package.sh     # 生成 dist/ 下的 DMG、ZIP 与 SHA256SUMS
 open ScreenDial.app
 ```
 
-## 兼容性与恢复
+只读硬件诊断（不打印序列号）：
 
-| 功能 | 范围 |
-|---|---|
-| HiDPI / 刷新率 | 由系统枚举。切换分辨率后请在 15 秒内确认，否则尝试恢复。 |
-| 外屏 DDC/CI | 按厂商、产品和序列号匹配。遇到标识重复或无法确定目标时跳过硬件写入。单外屏已实测，多外屏只做了匹配逻辑测试。 |
-| 亮度和音量 | 内屏音量控制内置扬声器，不切换音频输出。外屏需要开启 DDC/CI，部分扩展坞无法转发。预设及快捷键仅支持满量程 100。 |
-| 自动恢复 | 默认恢复办公预设。可单独关闭唤醒与重连恢复。实际睡眠、热插拔仍需更多验证。 |
+```sh
+./ScreenDial.app/Contents/MacOS/ScreenDial --diagnose
+```
 
-**自定义 HiDPI** 仅开放给代码中验证过的两组型号。安装需管理员授权，会替换对应型号的显示覆盖文件，影响同型号屏幕。首次写入会备份到 `/Library/Application Support/ScreenDial`。如需还原，请在卸载前从「显示模式 → 缩放与自定义 HiDPI → 恢复原配置」操作并重启。日常切换已有模式无需管理员权限。
+## 路线图
 
-硬件控制依赖非公开接口，系统更新后可能失效。内屏对比度使用软件曲线，可能与色彩管理工具冲突。预设和偏好均保存在本机。
-
-## 开发与发布
-
-- 提交前运行 `zsh test.sh`。该脚本不会写入显示器。通过 `zsh package.sh` 在 dist 目录生成应用 ZIP 和 SHA256SUMS。
-- 拉取请求仅测试和构建。维护者在主分支更新 VERSION 与 CHANGELOG.md 后，GitHub Actions 验证构建并发布对应版本，已有版本跳过。也可从 Actions 页面手动触发。
-- 提交问题时请注明设备和连接方式，隐去序列号等个人信息。
+- **V3.4**：核心稳定性与性能优化、DDC 指令合并、原生功能键、通用 HiDPI 派生、GitHub Releases 自动更新与 DMG 安装包
+- **V3.5**：全新设置侧边栏、菜单栏定制、中英文国际化
+- **V3.6+**：显示器排列/旋转/主屏切换、输入源切换、自定义自动化规则与快捷指令
 
 ## License
 

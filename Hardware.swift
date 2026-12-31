@@ -27,12 +27,30 @@ enum Hardware {
     let serial = (p["SerialNumber"] as? NSNumber)?.uint32Value ?? 0
     return "\(v.uint32Value)-\(m.uint32Value)-\(serial)"
   }
-  static func service(_ display: UInt32) -> CFTypeRef? {
-    guard let io, let f = dlsym(io, "IOAVServiceCreateWithService") else { return nil }
+  static func onlineDisplays() -> [UInt32] {
     var ids = [CGDirectDisplayID](repeating: 0, count: 32)
     var n: UInt32 = 0
-    guard CGGetOnlineDisplayList(32, &ids, &n) == .success else { return nil }
-    let connected = ids.prefix(Int(n)).filter { !builtin($0) }.map(screenKey)
+    guard CGGetOnlineDisplayList(32, &ids, &n) == .success else { return [] }
+    return Array(ids.prefix(Int(n)))
+  }
+  static func onlineDuplicateKeys(_ displays: [UInt32]? = nil) -> Set<String> {
+    let list = (displays ?? onlineDisplays()).filter { !builtin($0) }
+    var counts = [String: Int]()
+    for d in list { counts[screenKey(d), default: 0] += 1 }
+    return Set(counts.compactMap { $0.value > 1 ? $0.key : nil })
+  }
+  static func percent(from value: Int, max maximum: Int) -> Int {
+    guard maximum > 0 else { return 0 }
+    return min(100, max(0, Int((Double(value) * 100.0 / Double(maximum)).rounded())))
+  }
+  static func rawValue(fromPercent percent: Int, max maximum: Int) -> Int {
+    guard maximum > 0 else { return 0 }
+    let clamped = min(100, max(0, percent))
+    return min(maximum, max(0, Int((Double(clamped) * Double(maximum) / 100.0).rounded())))
+  }
+  static func service(_ display: UInt32) -> CFTypeRef? {
+    guard let io, let f = dlsym(io, "IOAVServiceCreateWithService") else { return nil }
+    let connected = onlineDisplays().filter { !builtin($0) }.map(screenKey)
     var it: io_iterator_t = 0
     guard IOServiceGetMatchingServices(0, IOServiceMatching("DCPAVServiceProxy"), &it) == 0 else {
       return nil
@@ -56,6 +74,37 @@ enum Hardware {
     guard let i = match(screenKey(display), devices.map(identity), connected) else { return nil }
     return unsafeBitCast(f, to: Create.self)(nil, devices[i])?.takeRetainedValue()
   }
+  static func diagnoseLines() -> [String] {
+    let displays = onlineDisplays()
+    let dupes = onlineDuplicateKeys(displays)
+    let external = displays.filter { !builtin($0) }
+    var it: io_iterator_t = 0
+    var proxyCount = 0
+    var matchedProxies = 0
+    var proxyKeys = [String?]()
+    if IOServiceGetMatchingServices(0, IOServiceMatching("DCPAVServiceProxy"), &it) == 0 {
+      defer { IOObjectRelease(it) }
+      while true {
+        let dev = IOIteratorNext(it)
+        if dev == 0 { break }
+        defer { IOObjectRelease(dev) }
+        if IORegistryEntryCreateCFProperty(dev, "Location" as CFString, nil, 0)?
+          .takeRetainedValue() as? String == "External"
+        {
+          proxyCount += 1
+          proxyKeys.append(identity(dev))
+        }
+      }
+    }
+    let connectedKeys = external.map(screenKey)
+    for d in external {
+      if match(screenKey(d), proxyKeys, connectedKeys) != nil { matchedProxies += 1 }
+    }
+    return [
+      "Online displays: \(displays.count) (external: \(external.count), duplicate keys: \(dupes.count))",
+      "DCPAVServiceProxy external nodes: \(proxyCount), uniquely matched: \(matchedProxies)",
+    ]
+  }
   static func ddc(_ s: CFTypeRef, _ code: UInt8, _ value: Int? = nil) -> (Int, Int)? {
     guard let io, let w = dlsym(io, "IOAVServiceWriteI2C"), let r = dlsym(io, "IOAVServiceReadI2C")
     else { return nil }
@@ -64,8 +113,8 @@ enum Hardware {
     buf.append(buf.reduce(0x6e ^ 0x51, ^))
     let n = UInt32(buf.count)
     let a = unsafeBitCast(w, to: Transfer.self)(s, 0x37, 0x51, &buf, n)
-    usleep(80000)
     if a != 0 { return nil }
+    usleep(80000)
     if let v = value { return (v, 0) }
     var b = [UInt8](repeating: 0, count: 11)
     let e = unsafeBitCast(r, to: Transfer.self)(s, 0x37, 0, &b, 11)
@@ -90,32 +139,82 @@ enum Hardware {
       ? x : nil
   }
 }
-func speaker(_ set: Float? = nil) -> Float? {
-  var a = AudioObjectPropertyAddress(
+private final class SpeakerCache: @unchecked Sendable {
+  static let shared = SpeakerCache()
+  private let lock = NSLock()
+  private var cachedID: UInt32?
+  private var listenerInstalled = false
+  private var address = AudioObjectPropertyAddress(
     mSelector: kAudioHardwarePropertyDevices, mScope: kAudioObjectPropertyScopeGlobal, mElement: 0)
-  var n: UInt32 = 0
-  guard AudioObjectGetPropertyDataSize(1, &a, 0, nil, &n) == 0 else { return nil }
-  var ids = [UInt32](repeating: 0, count: Int(n) / 4)
-  guard AudioObjectGetPropertyData(1, &a, 0, nil, &n, &ids) == 0 else { return nil }
-  for id in ids {
-    a.mSelector = kAudioDevicePropertyTransportType
-    a.mScope = kAudioObjectPropertyScopeGlobal
-    var t: UInt32 = 0
-    n = 4
-    guard AudioObjectGetPropertyData(id, &a, 0, nil, &n, &t) == 0,
-      t == kAudioDeviceTransportTypeBuiltIn
-    else { continue }
-    a.mScope = kAudioDevicePropertyScopeOutput
-    a.mSelector = kAudioDevicePropertyVolumeScalar
-    var writable: DarwinBoolean = false
-    guard AudioObjectIsPropertySettable(id, &a, &writable) == 0, writable.boolValue else {
-      continue
+  private func installListenerIfNeeded() {
+    lock.lock()
+    let shouldInstall = !listenerInstalled
+    if shouldInstall { listenerInstalled = true }
+    lock.unlock()
+    guard shouldInstall else { return }
+    var addr = address
+    AudioObjectAddPropertyListenerBlock(
+      AudioObjectID(kAudioObjectSystemObject), &addr, DispatchQueue.global(qos: .utility)
+    ) { [weak self] _, _ in
+      self?.invalidate()
     }
-    if var v = set, AudioObjectSetPropertyData(id, &a, 0, nil, n, &v) != 0 { return nil }
-    var x: Float = 0
-    if AudioObjectGetPropertyData(id, &a, 0, nil, &n, &x) == 0 { return x }
   }
-  return nil
+  func invalidate() {
+    lock.lock()
+    cachedID = nil
+    lock.unlock()
+  }
+  func resolve() -> UInt32? {
+    installListenerIfNeeded()
+    lock.lock()
+    if let id = cachedID {
+      lock.unlock()
+      return id
+    }
+    lock.unlock()
+    var a = AudioObjectPropertyAddress(
+      mSelector: kAudioHardwarePropertyDevices, mScope: kAudioObjectPropertyScopeGlobal, mElement: 0)
+    var n: UInt32 = 0
+    guard AudioObjectGetPropertyDataSize(1, &a, 0, nil, &n) == 0, n >= 4 else { return nil }
+    var ids = [UInt32](repeating: 0, count: Int(n) / 4)
+    guard AudioObjectGetPropertyData(1, &a, 0, nil, &n, &ids) == 0 else { return nil }
+    for id in ids {
+      a.mSelector = kAudioDevicePropertyTransportType
+      a.mScope = kAudioObjectPropertyScopeGlobal
+      var t: UInt32 = 0
+      var size: UInt32 = 4
+      guard AudioObjectGetPropertyData(id, &a, 0, nil, &size, &t) == 0,
+        t == kAudioDeviceTransportTypeBuiltIn
+      else { continue }
+      a.mScope = kAudioDevicePropertyScopeOutput
+      a.mSelector = kAudioDevicePropertyVolumeScalar
+      var writable: DarwinBoolean = false
+      guard AudioObjectIsPropertySettable(id, &a, &writable) == 0, writable.boolValue else {
+        continue
+      }
+      lock.lock()
+      cachedID = id
+      lock.unlock()
+      return id
+    }
+    return nil
+  }
+}
+func speaker(_ set: Float? = nil) -> Float? {
+  func access(_ id: UInt32, _ set: Float?) -> Float? {
+    var a = AudioObjectPropertyAddress(
+      mSelector: kAudioDevicePropertyVolumeScalar, mScope: kAudioDevicePropertyScopeOutput,
+      mElement: 0)
+    let size = UInt32(MemoryLayout<Float>.size)
+    if var v = set, AudioObjectSetPropertyData(id, &a, 0, nil, size, &v) != 0 { return nil }
+    var x: Float = 0
+    var outSize = size
+    return AudioObjectGetPropertyData(id, &a, 0, nil, &outSize, &x) == 0 ? x : nil
+  }
+  if let id = SpeakerCache.shared.resolve(), let value = access(id, set) { return value }
+  SpeakerCache.shared.invalidate()
+  guard let id = SpeakerCache.shared.resolve() else { return nil }
+  return access(id, set)
 }
 struct Curve {
   var r, g, b: [Float]
@@ -224,7 +323,7 @@ extension Dial {
           }
         }
       }
-    } else if screens().filter({ screenKey($0) == screenKey(d) }).count > 1 {
+    } else if Hardware.onlineDuplicateKeys().contains(screenKey(d)) {
       info(menu, "设备标识重复 · 暂停硬件控制", "exclamationmark.triangle")
     } else {
       for (code, title, icon) in [
@@ -249,9 +348,176 @@ extension Dial {
     contrast.removeAll()
   }
 }
+// Shared cache and burst-coalescing coordinator for DDC/CI hotkey & preset access.
+// Injectable transport lets automated tests verify coalescing and non-100 scaling without hardware writes.
+final class DDCCoordinator {
+  static let shared = DDCCoordinator()
+  struct Entry {
+    var value: Int
+    var max: Int
+    var stamp: Date
+  }
+  struct Slot {
+    var cached: Entry?
+    var inFlight = false
+    var inFlightPercent: Int?
+    var pendingPercent: Int?
+    var pendingDelta = 0
+    var generation = 0
+  }
+  typealias ReadOp = (UInt32, String, UInt8) -> (Int, Int)?
+  typealias WriteOp = (UInt32, String, UInt8, Int) -> (Int, Int)?
+  let readOp: ReadOp
+  let writeOp: WriteOp
+  let settleUs: useconds_t
+  let queue: DispatchQueue
+  let cacheTTL: TimeInterval
+  var slots = [String: Slot]()
+  var onSync: ((String, Int, Int) -> Void)?
+  var onDeliver: ((@escaping () -> Void) -> Void)
+  init(
+    readOp: @escaping ReadOp = { d, identity, code in
+      guard CGDisplayIsOnline(d) != 0, screenKey(d) == identity, !builtin(d),
+        let s = Hardware.service(d)
+      else { return nil }
+      return Hardware.ddc(s, code)
+    },
+    writeOp: @escaping WriteOp = { d, identity, code, raw in
+      guard CGDisplayIsOnline(d) != 0, screenKey(d) == identity, !builtin(d),
+        let s = Hardware.service(d), Hardware.ddc(s, code, raw) != nil
+      else { return nil }
+      usleep(140000)
+      return Hardware.ddc(s, code)
+    },
+    settleUs: useconds_t = 0,
+    queue: DispatchQueue = Dial.bus,
+    cacheTTL: TimeInterval = 5.0,
+    onDeliver: @escaping (@escaping () -> Void) -> Void = { block in
+      RunLoop.main.perform(inModes: [.common, .eventTracking, .modalPanel], block: block)
+    }
+  ) {
+    self.readOp = readOp
+    self.writeOp = writeOp
+    self.settleUs = settleUs
+    self.queue = queue
+    self.cacheTTL = cacheTTL
+    self.onDeliver = onDeliver
+  }
+  static func key(_ d: UInt32, _ identity: String, _ code: UInt8) -> String {
+    "\(d)-\(identity)-\(code)"
+  }
+  func record(_ d: UInt32, _ identity: String, _ code: UInt8, value: Int, max: Int) {
+    let k = Self.key(d, identity, code)
+    var slot = slots[k] ?? Slot()
+    slot.cached = Entry(value: value, max: max, stamp: Date())
+    slots[k] = slot
+  }
+  func prune(keeping validKeys: Set<String>) {
+    slots = slots.filter { validKeys.contains($0.key) }
+  }
+  func cachedEntry(_ d: UInt32, _ identity: String, _ code: UInt8) -> Entry? {
+    slots[Self.key(d, identity, code)]?.cached
+  }
+  func enqueueAdjust(
+    display d: UInt32, identity: String, code: UInt8, delta: Int,
+    onOptimistic: ((Int) -> Void)? = nil,
+    onComplete: @escaping (Int?) -> Void
+  ) {
+    let k = Self.key(d, identity, code)
+    var slot = slots[k] ?? Slot()
+    slot.generation += 1
+    if let base = slot.pendingPercent ?? slot.inFlightPercent {
+      slot.pendingPercent = min(100, max(0, base + delta))
+      slot.pendingDelta = 0
+      onOptimistic?(slot.pendingPercent!)
+    } else if let cached = slot.cached, Date().timeIntervalSince(cached.stamp) <= cacheTTL {
+      let current = Hardware.percent(from: cached.value, max: cached.max)
+      let next = min(100, max(0, current + delta))
+      slot.pendingPercent = next
+      slot.pendingDelta = 0
+      onOptimistic?(next)
+    } else {
+      slot.pendingDelta += delta
+    }
+    let wasInFlight = slot.inFlight
+    slot.inFlight = true
+    slots[k] = slot
+    if !wasInFlight { drain(k, display: d, identity: identity, code: code, onComplete: onComplete) }
+  }
+  private func drain(
+    _ k: String, display d: UInt32, identity: String, code: UInt8,
+    onComplete: @escaping (Int?) -> Void
+  ) {
+    guard var slot = slots[k] else { return }
+    let targetPercent = slot.pendingPercent
+    let deltaToApply = slot.pendingDelta
+    let cachedFresh = slot.cached.flatMap {
+      Date().timeIntervalSince($0.stamp) <= cacheTTL ? $0 : nil
+    }
+    slot.inFlightPercent = targetPercent
+    slot.pendingPercent = nil
+    slot.pendingDelta = 0
+    slots[k] = slot
+    queue.async { [self] in
+      let base: (Int, Int)?
+      if let cachedFresh {
+        base = (cachedFresh.value, cachedFresh.max)
+      } else {
+        base = readOp(d, identity, code)
+      }
+      guard let (cur, maxVal) = base, maxVal > 0 else {
+        onDeliver { [self] in finishDrain(k, display: d, identity: identity, code: code, result: nil, onComplete: onComplete) }
+        return
+      }
+      let curPct = Hardware.percent(from: cur, max: maxVal)
+      let desiredPct = min(100, max(0, targetPercent ?? (curPct + deltaToApply)))
+      let desiredRaw = Hardware.rawValue(fromPercent: desiredPct, max: maxVal)
+      let outcome: (Int, Int)?
+      if desiredRaw == cur {
+        outcome = (cur, maxVal)
+      } else {
+        if settleUs > 0 { usleep(settleUs) }
+        outcome = writeOp(d, identity, code, desiredRaw)
+      }
+      onDeliver { [self] in finishDrain(k, display: d, identity: identity, code: code, result: outcome, onComplete: onComplete) }
+    }
+  }
+  private func finishDrain(
+    _ k: String, display d: UInt32, identity: String, code: UInt8, result: (Int, Int)?,
+    onComplete: @escaping (Int?) -> Void
+  ) {
+    guard var slot = slots[k] else { return }
+    if let (x, m) = result {
+      slot.cached = Entry(value: x, max: m, stamp: Date())
+      slots[k] = slot
+      onSync?(k, x, m)
+    } else {
+      slots[k] = slot
+    }
+    if slot.pendingPercent != nil || slot.pendingDelta != 0 {
+      if result == nil {
+        // Clear pending work on hardware failure to avoid retry storms.
+        slot.inFlightPercent = nil
+        slot.pendingPercent = nil
+        slot.pendingDelta = 0
+        slot.inFlight = false
+        slots[k] = slot
+        onComplete(nil)
+        return
+      }
+      drain(k, display: d, identity: identity, code: code, onComplete: onComplete)
+      return
+    }
+    slot.inFlightPercent = nil
+    slot.inFlight = false
+    slots[k] = slot
+    onComplete(result.map { Hardware.percent(from: $0.0, max: $0.1) })
+  }
+}
 // One channel per physical display and VCP code. Menu views can disappear
 // while the serial hardware queue is still serving an earlier request.
 final class MonitorChannel {
+  static let freshTTL: TimeInterval = 2.5
   let d: UInt32, id: UInt8, identity: String
   weak var slider: Level?
   var last: (Int, Int)?
@@ -265,10 +531,22 @@ final class MonitorChannel {
     id = code
     identity = screenKey(display)
   }
+  func syncFromHardware(_ value: Int, max maximum: Int) {
+    guard maximum > 0 else { return }
+    last = (value, maximum)
+    stamp = Date()
+    failures = 0
+    present()
+  }
   func attach(_ b: Level) {
     slider = b
     b.isContinuous = false
     b.toolTip = "DDC/CI · 松手写入，滚轮微调"
+    if let cached = DDCCoordinator.shared.cachedEntry(d, identity, id), cached.stamp > stamp {
+      last = (cached.value, cached.max)
+      stamp = cached.stamp
+      failures = 0
+    }
     b.commit = { [weak self] v in
       guard let self else { return }
       self.pending = v
@@ -276,7 +554,7 @@ final class MonitorChannel {
       self.refresh()
     }
     present()
-    if Date().timeIntervalSince(stamp) > 0.8 {
+    if Date().timeIntervalSince(stamp) > Self.freshTTL {
       failures = 0
       refresh()
     }
@@ -318,7 +596,7 @@ final class MonitorChannel {
       }
       RunLoop.main.perform(inModes: [.common, .eventTracking, .modalPanel]) { [self] in
         if write != nil, let (x, m) = result, Studio.shared.hud, id == 16 || id == 98 {
-          LevelHUD.shared.display(d, light: id == 16, value: 100 * x / m)
+          LevelHUD.shared.display(d, light: id == 16, value: Hardware.percent(from: x, max: m))
         }
         finish(result)
       }
@@ -330,6 +608,7 @@ final class MonitorChannel {
       last = result
       stamp = Date()
       failures = 0
+      DDCCoordinator.shared.record(d, identity, id, value: result.0, max: result.1)
     } else {
       failures += 1
       stamp = .distantPast

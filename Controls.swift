@@ -44,7 +44,9 @@ extension Studio {
       NSEvent.removeMonitor(monitor)
       self.monitor = nil
     }
+    let wasRecording = recording != nil
     recording = nil
+    if wasRecording { bind() }
   }
   func record(_ i: Int) {
     let was = recording
@@ -54,6 +56,7 @@ extension Studio {
       return
     }
     recording = i
+    unbind()
     status = "按下组合键或 F 键，Esc 取消"
     monitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] e in
       guard let self, self.recording == i, self.window?.isKeyWindow == true else { return e }
@@ -82,7 +85,7 @@ extension Studio {
     bind()
     if keys && !registered.contains(i) {
       slots = before
-      bind()
+      unbind()
       status = "快捷键已占用，原组合已保留"
       return
     }

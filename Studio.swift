@@ -38,18 +38,28 @@ func getDDC(_ d: UInt32, _ code: UInt8, _ value: Int? = nil, delta: Int? = nil) 
   guard !builtin(d) else { return nil }
   return await withCheckedContinuation { continuation in
     Dial.bus.async {
-      func transfer() -> Int? {
+      func transfer() -> (Int, Int)? {
         guard CGDisplayIsOnline(d) != 0, screenKey(d) == key else { return nil }
-        guard let s = Hardware.service(d), let (x, m) = Hardware.ddc(s, code), m == 100 else {
+        guard let s = Hardware.service(d), let (x, m) = Hardware.ddc(s, code), m > 0 else {
           return nil
         }
-        let desired = delta.map { min(100, max(0, x + $0)) } ?? value
-        guard let v = desired, x != v else { return x }
-        guard (0...100).contains(v), Hardware.ddc(s, code, v) != nil else { return nil }
+        let currentPct = Hardware.percent(from: x, max: m)
+        let desiredPct = delta.map { min(100, max(0, currentPct + $0)) } ?? value
+        guard let pct = desiredPct else { return (x, m) }
+        let raw = Hardware.rawValue(fromPercent: pct, max: m)
+        guard x != raw else { return (x, m) }
+        guard (0...100).contains(pct), Hardware.ddc(s, code, raw) != nil else { return nil }
         usleep(160000)
-        return Hardware.ddc(s, code)?.0
+        return Hardware.ddc(s, code)
       }
-      continuation.resume(returning: transfer())
+      let result = transfer()
+      if let (x, m) = result {
+        RunLoop.main.perform(inModes: [.common, .eventTracking, .modalPanel]) {
+          DDCCoordinator.shared.record(d, key, code, value: x, max: m)
+          DDCCoordinator.shared.onSync?(DDCCoordinator.key(d, key, code), x, m)
+        }
+      }
+      continuation.resume(returning: result.map { Hardware.percent(from: $0.0, max: $0.1) })
     }
   }
 }
@@ -62,6 +72,12 @@ final class Studio: NSObject, ObservableObject {
   @Published var wake = true
   @Published var reconnect = true
   @Published var keys = true
+  @Published var mediaKeys = false
+  @Published var mediaMode = 0
+  @Published var mediaFixedKey = ""
+  @Published var mediaStatus = "未启用原生功能键"
+  @Published var diagLines = [String]()
+  @Published var copiedDiag = false
   @Published var step = 5
   @Published var target = 0
   @Published var selected = 0
@@ -80,9 +96,11 @@ final class Studio: NSObject, ObservableObject {
   var monitor: Any?
   @MainActor func capture() async -> SceneMap {
     var result = SceneMap()
-    for d in screens() {
+    let active = screens()
+    let duplicates = Hardware.onlineDuplicateKeys()
+    for d in active {
       let k = screenKey(d)
-      guard screens().filter({ screenKey($0) == k }).count == 1, let m = CGDisplayCopyDisplayMode(d)
+      guard !duplicates.contains(k), let m = CGDisplayCopyDisplayMode(d)
       else { continue }
       let local = builtin(d)
       result[k] = Memory(
@@ -97,13 +115,19 @@ final class Studio: NSObject, ObservableObject {
     prefs.set(try? JSONEncoder().encode(slots), forKey: "shortcuts")
     prefs.set(hud, forKey: "hud")
     prefs.set(try? JSONEncoder().encode(scenes), forKey: "profiles3")
-    for (k, v) in ["wake": wake, "reconnect": reconnect, "keys": keys] { prefs.set(v, forKey: k) }
+    for (k, v) in [
+      "wake": wake, "reconnect": reconnect, "keys": keys, "mediaKeys": mediaKeys,
+    ] { prefs.set(v, forKey: k) }
+    prefs.set(mediaMode, forKey: "mediaMode")
+    prefs.set(mediaFixedKey, forKey: "mediaFixedKey")
     prefs.set(step, forKey: "step")
     prefs.set(target, forKey: "target")
     prefs.set(selected, forKey: "selected")
   }
   func start() {
-    prefs.register(defaults: ["wake": true, "reconnect": true, "keys": true, "step": 5])
+    prefs.register(defaults: [
+      "wake": true, "reconnect": true, "keys": true, "mediaKeys": false, "mediaMode": 0, "step": 5,
+    ])
     hud = prefs.object(forKey: "hud") as? Bool ?? true
     if let data = prefs.data(forKey: "shortcuts"),
       let saved = try? JSONDecoder().decode([Shortcut].self, from: data), saved.count == 8
@@ -128,6 +152,9 @@ final class Studio: NSObject, ObservableObject {
     wake = prefs.bool(forKey: "wake")
     reconnect = prefs.bool(forKey: "reconnect")
     keys = prefs.bool(forKey: "keys")
+    mediaKeys = prefs.bool(forKey: "mediaKeys")
+    mediaMode = prefs.integer(forKey: "mediaMode")
+    mediaFixedKey = prefs.string(forKey: "mediaFixedKey") ?? ""
     selected = min(2, max(0, prefs.integer(forKey: "selected")))
     target = prefs.integer(forKey: "target")
     step = prefs.integer(forKey: "step")
@@ -181,11 +208,16 @@ final class Studio: NSObject, ObservableObject {
         return noErr
       }, 1, &spec, nil, nil)
     bind()
+    MediaKeyMonitor.shared.enabled = mediaKeys
+    Task { @MainActor in Updater.shared.checkIfDue() }
   }
-  func bind() {
+  func unbind() {
     hotkeys.forEach { UnregisterEventHotKey($0) }
     hotkeys = []
     registered = []
+  }
+  func bind() {
+    unbind()
     if keys {
       for (i, key) in slots.enumerated() {
         var ref: EventHotKeyRef?
@@ -218,28 +250,46 @@ final class Studio: NSObject, ObservableObject {
     let pointer =
       NSScreen.screens.first { $0.frame.contains(NSEvent.mouseLocation) }?.deviceDescription[
         .init("NSScreenNumber")] as? UInt32
-    let ds = screens().filter { d in
+    let active = screens()
+    let ds = active.filter { d in
       (target == 0 ? d == pointer : target == 1 ? builtin(d) : !builtin(d))
     }
     guard let d = ds.count == 1 ? ds.first : ds.first(where: { $0 == pointer }) else {
-      status = "目标屏幕未连接"
+      status =
+        (target == 2 && ds.count > 1) ? "请将鼠标移至目标外接显示器" : "目标屏幕未连接"
       return
     }
     let light = i < 2
     let delta = (i == 0 || i == 3) ? step : -step
-    var actual: Int?
     if builtin(d) {
+      var actual: Int?
       if let x = light ? Hardware.light(d) : speaker() {
         let v = max(0, min(1, x + Float(delta) / 100))
         if (light ? Hardware.light(d, v) : speaker(v)) != nil { actual = Int((v * 100).rounded()) }
       }
-    } else {
-      let code: UInt8 = light ? 16 : 98
-      actual = await getDDC(d, code, delta: delta)
+      if hud, let actual { LevelHUD.shared.display(d, light: light, value: actual) }
+      status = "内建" + (light ? "亮度" : "音量") + (actual.map { " · \($0)%" } ?? "调整失败")
+      return
     }
-    if hud, let actual { LevelHUD.shared.display(d, light: light, value: actual) }
-    status =
-      (builtin(d) ? "内建" : "外接") + (light ? "亮度" : "音量") + (actual.map { " · \($0)%" } ?? "调整失败")
+    let identity = screenKey(d)
+    if Hardware.onlineDuplicateKeys().contains(identity) {
+      status = "设备标识重复 · 暂停硬件控制"
+      return
+    }
+    let code: UInt8 = light ? 16 : 98
+    DDCCoordinator.shared.enqueueAdjust(
+      display: d, identity: identity, code: code, delta: delta,
+      onOptimistic: { [weak self] pct in
+        guard let self else { return }
+        if self.hud { LevelHUD.shared.display(d, light: light, value: pct) }
+        self.status = "外接" + (light ? "亮度" : "音量") + " · \(pct)%"
+      },
+      onComplete: { [weak self] actual in
+        guard let self else { return }
+        if self.hud, let actual { LevelHUD.shared.display(d, light: light, value: actual) }
+        self.status = "外接" + (light ? "亮度" : "音量") + (actual.map { " · \($0)%" } ?? "调整失败")
+      }
+    )
   }
   func woke() { if wake { schedule(known.union(screens().map(screenKey))) } }
   func changed(_ now: Set<String>) {
@@ -270,20 +320,32 @@ final class Studio: NSObject, ObservableObject {
     cancel()
     Task { @MainActor in _ = await runPreset(i) }
   }
+  static func presetOutcome(
+    targets: [String], available: Set<String>, modeFailed: Set<String>, paramFailed: Set<String>
+  ) -> Set<String> {
+    let missing = Set(targets).subtracting(available)
+    return missing.union(modeFailed).union(paramFailed)
+  }
   @MainActor func runPreset(_ i: Int, only: Set<String>? = nil) async -> Set<String> {
     guard !busy else { return only ?? [] }
     busy = true
     defer { busy = false }
     status = "正在应用" + names[i]
+    let active = screens()
+    let duplicates = Hardware.onlineDuplicateKeys()
     var previous = [UInt32: CGDisplayMode]()
+    var modeFailed = Set<String>()
     func rollback() {
       for (id, m) in previous where CGDisplayIsOnline(id) != 0 {
         if CGDisplaySetDisplayMode(id, m, nil) != .success { dial.warn("恢复失败，请检查系统显示设置。") }
       }
     }
-    for d in screens() {
+    for d in active {
       let k = screenKey(d)
-      guard screens().filter({ screenKey($0) == k }).count == 1 else { continue }
+      guard !duplicates.contains(k) else {
+        if only?.contains(k) ?? true, scenes[i][k] != nil { modeFailed.insert(k) }
+        continue
+      }
       guard only?.contains(k) ?? true, let v = scenes[i][k], let old = CGDisplayCopyDisplayMode(d),
         !v.matches(old)
       else { continue }
@@ -291,17 +353,18 @@ final class Studio: NSObject, ObservableObject {
         CGDisplayCopyAllDisplayModes(
           d, [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary) as? [CGDisplayMode]
       guard let m = modes?.first(where: { $0.isUsableForDesktopGUI() && v.matches($0) }) else {
-        rollback()
-        status = "目标模式不可用，已取消"
-        return only ?? [k]
+        // Isolate unavailable mode to this display so healthy displays can still restore.
+        modeFailed.insert(k)
+        continue
       }
       previous[d] = old
       guard CGDisplaySetDisplayMode(d, m, nil) == .success,
         CGDisplayCopyDisplayMode(d).map(v.matches) == true
       else {
-        rollback()
-        status = "切换失败，已尝试恢复"
-        return only ?? [k]
+        if CGDisplayIsOnline(d) != 0 { _ = CGDisplaySetDisplayMode(d, old, nil) }
+        previous.removeValue(forKey: d)
+        modeFailed.insert(k)
+        continue
       }
     }
     if !previous.isEmpty && !dial.confirmMode("预设 · " + names[i]) {
@@ -309,31 +372,33 @@ final class Studio: NSObject, ObservableObject {
       status = "已取消分辨率变更"
       return []
     }
-    var failed = (only ?? []).intersection(scenes[i].keys).subtracting(
-      Set(screens().map(screenKey)))
+    let currentScreens = screens()
+    let currentKeys = Set(currentScreens.map(screenKey))
+    let expected = Array((only ?? Set(scenes[i].keys)).intersection(scenes[i].keys))
+    var paramFailed = Set<String>()
     var count = 0
-    for d in screens() {
+    for d in currentScreens {
       let k = screenKey(d)
-      guard screens().filter({ screenKey($0) == k }).count == 1 else {
-        failed.insert(k)
+      guard !duplicates.contains(k) else {
+        if only?.contains(k) ?? true, scenes[i][k] != nil { paramFailed.insert(k) }
         continue
       }
       guard only?.contains(k) ?? true, let v = scenes[i][k], let old = CGDisplayCopyDisplayMode(d)
       else { continue }
       count += 1
       guard v.matches(old) else {
-        failed.insert(k)
+        modeFailed.insert(k)
         continue
       }
       if builtin(d) {
-        if let x = v.light, Hardware.light(d, x) == nil { failed.insert(k) }
-        if let x = v.sound, speaker(x) == nil { failed.insert(k) }
+        if let x = v.light, Hardware.light(d, x) == nil { paramFailed.insert(k) }
+        if let x = v.sound, speaker(x) == nil { paramFailed.insert(k) }
         if let x = v.tone, x != 100 || dial.curves[d] != nil {
           if let base = dial.curves[d] ?? Curve(d), base.apply(d, Float(x) / 100) {
             dial.curves[d] = x == 100 ? nil : base
             dial.contrast[d] = x
           } else {
-            failed.insert(k)
+            paramFailed.insert(k)
           }
         }
       } else {
@@ -341,10 +406,15 @@ final class Studio: NSObject, ObservableObject {
           (16, v.light.map { Int(($0 * 100).rounded()) }), (18, v.tone),
           (98, v.sound.map { Int(($0 * 100).rounded()) }),
         ] {
-          if let x = n, await getDDC(d, UInt8(code), x) != x { failed.insert(k) }
+          if let x = n {
+            let actual = await getDDC(d, UInt8(code), x)
+            if actual == nil || abs(actual! - x) > 1 { paramFailed.insert(k) }
+          }
         }
       }
     }
+    let failed = Self.presetOutcome(
+      targets: expected, available: currentKeys, modeFailed: modeFailed, paramFailed: paramFailed)
     status =
       count == 0 ? "没有匹配的显示器" : names[i] + " · \(count) 台显示器" + (failed.isEmpty ? "已应用" : "部分参数未恢复")
     return failed
@@ -384,15 +454,28 @@ final class Studio: NSObject, ObservableObject {
 }
 struct Preferences: View {
   @ObservedObject var model: Studio
-  let titles = ["配置预设", "键盘快捷键", "自动恢复"]
-  let icons = ["square.grid.2x2", "keyboard", "arrow.triangle.2.circlepath"]
+  @ObservedObject var updater = Updater.shared
+  let titles = ["配置预设", "键盘快捷键", "自动恢复", "软件更新", "诊断与关于"]
+  let icons = [
+    "square.grid.2x2", "keyboard", "arrow.triangle.2.circlepath", "arrow.down.circle",
+    "stethoscope",
+  ]
   var body: some View {
     HStack(spacing: 0) {
       VStack(alignment: .leading, spacing: 6) {
-        Label("ScreenDial", systemImage: "display").font(.headline).padding(.bottom, 15)
-        ForEach(0..<3, id: \.self) { i in
+        HStack(spacing: 9) {
+          if let appIcon = NSApp.applicationIconImage {
+            Image(nsImage: appIcon).resizable().frame(width: 28, height: 28)
+          }
+          Text("ScreenDial").font(.headline)
+        }.padding(.bottom, 14)
+        ForEach(0..<5, id: \.self) { i in
           Button {
             model.page = i
+            if i == 4 {
+              model.diagLines = Hardware.diagnoseLines()
+              model.copiedDiag = false
+            }
           } label: {
             Label(titles[i], systemImage: icons[i]).frame(maxWidth: .infinity, alignment: .leading)
               .padding(10).background(
@@ -401,7 +484,10 @@ struct Preferences: View {
           }.buttonStyle(.plain)
         }
         Spacer()
-        Text("ScreenDial   3.3").font(.caption).foregroundStyle(.secondary)
+        Text(
+          "ScreenDial   "
+            + (Bundle.main.infoDictionary?["CFBundleShortVersionString"] as? String ?? "3.3")
+        ).font(.caption).foregroundStyle(.secondary)
       }.padding(16).padding(.top, 32).frame(width: 174).background(.regularMaterial)
       Divider()
       VStack(alignment: .leading, spacing: 14) {
@@ -428,48 +514,87 @@ struct Preferences: View {
             }
           }
         } else if model.page == 1 {
-          Toggle("启用全局快捷键", isOn: $model.keys).onChange(of: model.keys) {
-            model.bind()
-            model.save()
-          }
-          Picker("控制目标", selection: $model.target) {
-            Text("鼠标所在屏幕").tag(0)
-            Text("内建显示屏").tag(1)
-            Text("外接显示器").tag(2)
-          }.onChange(of: model.target) { model.save() }
-          Stepper("每次调整 \(model.step)%", value: $model.step, in: 1...15).onChange(of: model.step) {
-            model.save()
-          }
-          Toggle("在目标屏幕显示亮度和音量", isOn: $model.hud).onChange(of: model.hud) { model.save() }
-          GroupBox {
-            Grid(horizontalSpacing: 16, verticalSpacing: 10) {
-              ForEach(0..<4, id: \.self) { row in
-                GridRow {
-                  ForEach(0..<2, id: \.self) { col in
-                    let i = row * 2 + col
-                    HStack {
-                      Text(Shortcut.titles[i]).font(.callout)
-                      Spacer()
-                      Button(model.recording == i ? "请按键…" : model.slots[i].title) {
-                        model.record(i)
-                      }.frame(minWidth: 88)
+          ScrollView {
+            VStack(alignment: .leading, spacing: 12) {
+              GroupBox {
+                VStack(alignment: .leading, spacing: 10) {
+                  Toggle("接管原生亮度/音量/静音键（F1/F2/F10–F12）", isOn: $model.mediaKeys)
+                    .onChange(of: model.mediaKeys) {
+                      MediaKeyMonitor.shared.enabled = model.mediaKeys
+                      model.save()
+                    }
+                  Picker("原生功能键目标", selection: $model.mediaMode) {
+                    Text("鼠标所在外屏（内屏保留系统原生）").tag(0)
+                    Text("固定显示器").tag(1)
+                    Text("多屏同步").tag(2)
+                  }.onChange(of: model.mediaMode) { model.save() }
+                  if model.mediaMode == 1 {
+                    Picker("固定目标", selection: $model.mediaFixedKey) {
+                      Text("未选择").tag("")
+                      ForEach(NSScreen.screens.compactMap { s -> (String, String)? in
+                        guard let id = s.deviceDescription[.init("NSScreenNumber")] as? UInt32 else {
+                          return nil
+                        }
+                        return (screenKey(id), s.localizedName.isEmpty ? "显示器 \(id)" : s.localizedName)
+                      }, id: \.0) { item in
+                        Text(item.1).tag(item.0)
+                      }
+                    }.onChange(of: model.mediaFixedKey) { model.save() }
+                  }
+                  HStack {
+                    Text(model.mediaStatus).font(.caption).foregroundStyle(.secondary)
+                    Spacer()
+                    if !MediaKeyMonitor.hasPermission() {
+                      Button("授权辅助功能…") { MediaKeyMonitor.openPermissionSettings() }
+                        .controlSize(.small)
                     }
                   }
+                }.padding(6)
+              }
+              Toggle("启用自定义全局快捷键", isOn: $model.keys).onChange(of: model.keys) {
+                model.bind()
+                model.save()
+              }
+              Picker("自定义快捷键目标", selection: $model.target) {
+                Text("鼠标所在屏幕").tag(0)
+                Text("内建显示屏").tag(1)
+                Text("外接显示器").tag(2)
+              }.onChange(of: model.target) { model.save() }
+              Stepper("每次调整 \(model.step)%", value: $model.step, in: 1...15).onChange(of: model.step) {
+                model.save()
+              }
+              Toggle("在目标屏幕显示亮度和音量", isOn: $model.hud).onChange(of: model.hud) { model.save() }
+              GroupBox {
+                Grid(horizontalSpacing: 16, verticalSpacing: 10) {
+                  ForEach(0..<4, id: \.self) { row in
+                    GridRow {
+                      ForEach(0..<2, id: \.self) { col in
+                        let i = row * 2 + col
+                        HStack {
+                          Text(Shortcut.titles[i]).font(.callout)
+                          Spacer()
+                          Button(model.recording == i ? "请按键…" : model.slots[i].title) {
+                            model.record(i)
+                          }.frame(minWidth: 88)
+                        }
+                      }
+                    }
+                  }
+                }.padding(8)
+              }
+              HStack {
+                Text(model.binding).foregroundStyle(.secondary)
+                Spacer()
+                Button("恢复默认快捷键") {
+                  model.stopRecording()
+                  model.slots = Shortcut.defaults
+                  model.bind()
+                  model.save()
                 }
               }
-            }.padding(8)
-          }
-          HStack {
-            Text(model.binding).foregroundStyle(.secondary)
-            Spacer()
-            Button("恢复默认快捷键") {
-              model.stopRecording()
-              model.slots = Shortcut.defaults
-              model.bind()
-              model.save()
             }
           }
-        } else {
+        } else if model.page == 2 {
           GroupBox {
             VStack(alignment: .leading, spacing: 20) {
               Toggle("Mac 或显示器唤醒后恢复", isOn: $model.wake).onChange(of: model.wake) {
@@ -487,6 +612,100 @@ struct Preferences: View {
           }
           Text("连接稳定后等待 2.5 秒再恢复。读取失败时重试一次。分辨率、刷新率、亮度、对比度与音量均采用所选预设。").foregroundStyle(.secondary)
           Button("立即恢复") { model.apply(model.selected) }
+        } else if model.page == 3 {
+          GroupBox {
+            VStack(alignment: .leading, spacing: 14) {
+              HStack {
+                Label("当前版本 \(UpdaterCore.currentVersion())", systemImage: "app.badge")
+                  .font(.headline)
+                Spacer()
+                Button("检查更新") { Task { await updater.check(silent: false) } }
+                  .disabled(updater.phase == .checking || updater.phase == .downloading || updater.phase == .verifying)
+              }
+              Toggle("启动时自动检查 GitHub Releases（每 24 小时）", isOn: $updater.autoCheck)
+              Text(updater.message).foregroundStyle(.secondary)
+              if updater.phase == .downloading {
+                ProgressView(value: updater.progress)
+              }
+              if let release = updater.latest, updater.phase == .available || updater.phase == .readyToRelaunch {
+                if !release.notes.isEmpty {
+                  ScrollView {
+                    Text(release.notes).font(.callout).frame(maxWidth: .infinity, alignment: .leading)
+                  }.frame(maxHeight: 150)
+                }
+                HStack {
+                  if updater.phase == .available {
+                    Button("下载并安装 \(release.tag)") { Task { await updater.installLatest() } }
+                      .buttonStyle(.borderedProminent)
+                  } else if updater.phase == .readyToRelaunch {
+                    Button("立即重启并完成更新") { updater.relaunch() }
+                      .buttonStyle(.borderedProminent)
+                  }
+                  if let dmg = release.dmgURL {
+                    Button("下载 DMG 安装包") { NSWorkspace.shared.open(dmg) }
+                  }
+                  Button("打开 Release 页面") { NSWorkspace.shared.open(release.htmlURL) }
+                }
+              }
+            }.padding(10)
+          }
+          Text("更新前自动校验 SHA256SUMS、包标识、版本号与代码签名，并在原目录原子替换（失败自动回滚）。当前采用临时签名；未来接入 Developer ID 后可平滑迁移至 Sparkle 2 EdDSA 更新。")
+            .font(.caption).foregroundStyle(.secondary)
+        } else {
+          let backupCount = screens().compactMap(Profile.init).filter(\.hasBackup).count
+          let axStatus = MediaKeyMonitor.hasPermission() ? "已授权" : "未授权"
+          let sysLine = "macOS " + ProcessInfo.processInfo.operatingSystemVersionString
+          let reportText =
+            (["ScreenDial \(UpdaterCore.currentVersion())", sysLine, "辅助功能权限: \(axStatus)",
+              "已备份 HiDPI 配置的在线屏幕: \(backupCount)"]
+              + (model.diagLines.isEmpty ? Hardware.diagnoseLines() : model.diagLines))
+            .joined(separator: "\n")
+          GroupBox {
+            HStack(spacing: 14) {
+              if let appIcon = NSApp.applicationIconImage {
+                Image(nsImage: appIcon).resizable().frame(width: 52, height: 52)
+              }
+              VStack(alignment: .leading, spacing: 4) {
+                Text("ScreenDial \(UpdaterCore.currentVersion())").font(.headline)
+                Text("轻量原生 macOS 显示器管理工具 · MIT-No-Claude 2.0 (draft)")
+                  .font(.caption).foregroundStyle(.secondary)
+                HStack(spacing: 10) {
+                  Button("GitHub 仓库") {
+                    NSWorkspace.shared.open(URL(string: "https://github.com/vlv-squid/ScreenDial")!)
+                  }.controlSize(.small)
+                  Button("反馈问题") {
+                    NSWorkspace.shared.open(
+                      URL(string: "https://github.com/vlv-squid/ScreenDial/issues/new/choose")!)
+                  }.controlSize(.small)
+                }.padding(.top, 2)
+              }
+              Spacer()
+            }.padding(8)
+          }
+          GroupBox {
+            VStack(alignment: .leading, spacing: 8) {
+              HStack {
+                Label("只读环境诊断（不含序列号）", systemImage: "waveform.path.ecg")
+                  .font(.headline)
+                Spacer()
+                Button("刷新") {
+                  model.diagLines = Hardware.diagnoseLines()
+                  model.copiedDiag = false
+                }.controlSize(.small)
+                Button(model.copiedDiag ? "已复制" : "复制信息") {
+                  NSPasteboard.general.clearContents()
+                  NSPasteboard.general.setString(reportText, forType: .string)
+                  model.copiedDiag = true
+                }.controlSize(.small)
+              }
+              Text(reportText)
+                .font(.system(size: 12, design: .monospaced))
+                .textSelection(.enabled)
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }.padding(8)
+          }
+          Text("提交故障反馈时可直接粘贴上方脱敏诊断信息。命令行也支持只读执行 `ScreenDial --diagnose`。")
+            .font(.caption).foregroundStyle(.secondary)
         }
         Spacer()
         Divider()

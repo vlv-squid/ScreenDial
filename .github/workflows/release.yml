@@ -54,4 +54,4 @@ jobs:
           if [[ "$GITHUB_REF_TYPE" == tag && "$GITHUB_REF_NAME" != "$tag" ]]; then exit 1; fi
           if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then echo "Already published"; exit 0; fi
           sha256sum -c SHA256SUMS
-          gh release create "$tag" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "ScreenDial $VERSION" --notes-file CHANGELOG.md ScreenDial-*.zip SHA256SUMS
+          gh release create "$tag" -R "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "ScreenDial $VERSION" --notes-file CHANGELOG.md ScreenDial-*.dmg ScreenDial-*.zip SHA256SUMS
