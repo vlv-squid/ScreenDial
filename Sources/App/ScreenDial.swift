@@ -275,7 +275,13 @@ class Dial: NSObject, NSMenuDelegate, NSWindowDelegate {
     if mode.label == current.label { entry.state = .on }
   }
   var tracking = false
-  func menuWillOpen(_ opening: NSMenu) { if opening === menu { tracking = true } }
+  func menuWillOpen(_ opening: NSMenu) {
+    guard opening === menu else { return }
+    // AppKit can build the rows before entering event tracking.
+    tracking = true
+    startLiveSync()
+    syncLiveControls()
+  }
   func menuDidClose(_ closed: NSMenu) {
     guard closed === menu else { return }
     tracking = false
@@ -477,7 +483,7 @@ class Dial: NSObject, NSMenuDelegate, NSWindowDelegate {
     if #available(macOS 27.0, *) {
       showIcons(menu)
     }
-    startLiveSync()
+    if tracking { startLiveSync() }
   }
   @available(macOS 27.0, *)
   func showIcons(_ menu: NSMenu) {

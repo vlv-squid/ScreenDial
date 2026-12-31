@@ -339,6 +339,28 @@ print(
 )
 
 // Live menu sync helpers, optimistic external preview, SymbolCache, and language refresh
+// AppKit may build the menu before menuWillOpen. The rows must still go live.
+do {
+  let slider = Level()
+  dial.registerLiveBrightness(display: 0, slider: slider)
+  dial.startLiveSync()
+  precondition(dial.liveSyncTimer == nil)
+  dial.menuWillOpen(dial.menu)
+  let timer = dial.liveSyncTimer
+  precondition(timer?.isValid == true)
+  dial.menuDidClose(NSMenu())
+  precondition(timer?.isValid == true)
+  dial.menuDidClose(dial.menu)
+  precondition(timer?.isValid == false && dial.liveSyncTimer == nil)
+  precondition(dial.liveBrightness.isEmpty && dial.audioListeners.isEmpty)
+  dial.menuWillOpen(dial.menu)
+  dial.registerLiveBrightness(display: 0, slider: slider)
+  dial.startLiveSync()
+  precondition(dial.liveSyncTimer?.isValid == true)
+  dial.menuDidClose(dial.menu)
+  print("PASS: live sync starts in both AppKit callback orders and stops on root close")
+}
+
 let liveBrightBar = Level()
 liveBrightBar.minValue = 0
 liveBrightBar.maxValue = 100
