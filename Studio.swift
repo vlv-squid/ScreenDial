@@ -667,7 +667,7 @@ struct Preferences: View {
               }
               VStack(alignment: .leading, spacing: 4) {
                 Text("ScreenDial \(UpdaterCore.currentVersion())").font(.headline)
-                Text("轻量原生 macOS 显示器管理工具 · MIT-No-Claude 2.0 (draft)")
+                Text("轻量原生 macOS 显示器管理工具 · MITNC-1.1")
                   .font(.caption).foregroundStyle(.secondary)
                 HStack(spacing: 10) {
                   Button("GitHub 仓库") {

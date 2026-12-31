@@ -17,4 +17,4 @@
 ### 校验与说明
 Apple Silicon · macOS 15+ 构建目标。使用临时签名，未做 Apple 公证；下载后可通过 `shasum -a 256 -c SHA256SUMS --ignore-missing` 校验。升级前请先退出旧版，原有偏好设置与预设将保留。原生功能键、真实多外屏、睡眠唤醒及实验性通用 HiDPI 仍需更多实机反馈。
 
-[MIT-No-Claude 2.0 草案](https://github.com/vlv-squid/ScreenDial/blob/v3.4.0/LICENSE) · 未经书面授权禁止使用 Claude 处理本软件。
+[MITNC-1.1](https://github.com/vlv-squid/ScreenDial/blob/main/LICENSE)（`LicenseRef-MITNC-1.1`）· 源码可见许可（非 OSI 开源），具体排除条款见 LICENSE。

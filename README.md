@@ -9,7 +9,7 @@
 [![Build](https://github.com/vlv-squid/ScreenDial/actions/workflows/release.yml/badge.svg)](https://github.com/vlv-squid/ScreenDial/actions/workflows/release.yml)
 ![Platform](https://img.shields.io/badge/macOS-15%2B%20%7C%20Apple%20Silicon-16181d?logo=apple)
 ![Swift](https://img.shields.io/badge/Swift-AppKit%20%2B%20SwiftUI-F05138?logo=swift&logoColor=white)
-![License](https://img.shields.io/badge/License-MNC--2.0%20Draft-6e5494)
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE)
 
 [下载 DMG 安装包](https://github.com/vlv-squid/ScreenDial/releases/latest) · [功能亮点](#核心功能) · [本地构建](#本地构建) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/vlv-squid/ScreenDial/issues/new/choose)
 
@@ -106,6 +106,6 @@ open ScreenDial.app
 
 ## License
 
-**Source available under [MIT-No-Claude 2.0 (draft)](LICENSE). Use with Claude, including Claude Code, is prohibited without written authorization.** This is a restricted license, not standard MIT.
+**Source available under [MIT + No Capture License (MITNC-1.1)](LICENSE) (`LicenseRef-MITNC-1.1`).** This is a source-available license, not OSI open source. All text and data mining rights are reserved (including EU Directive 2019/790 Art. 4(3)), and rights are excluded for Excluded Parties as defined in Section 2 of [LICENSE](LICENSE).
 
-Copyright (c) 2026 vlv-squid. [MNC-2.0 draft source](https://github.com/Lucas8888-admin/MIT-No-Claude/blob/HEAD/LICENSE).
+Copyright (c) 2026 vlv-squid. [MITNC-1.1 upstream source](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE).
