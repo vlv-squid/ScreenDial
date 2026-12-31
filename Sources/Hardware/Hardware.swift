@@ -295,14 +295,42 @@ extension Dial {
     return b
   }
   func colorSubmenu(_ d: UInt32) {
-    let colorMenu = group(menu, "色彩与 HDR", "paintpalette")
+    let colorMenu = group(menu, "色彩与色域", "paintpalette")
     colorMenu.delegate = self
     builders[ObjectIdentifier(colorMenu)] = { [weak self, weak colorMenu] in
       guard let self, let colorMenu else { return }
       let hdr = HDRStatus.inspect(display: d)
-      self.info(colorMenu, hdr.summary, hdr.supportsHDR ? "sun.max.trianglebadge.exclamationmark" : "display")
+      let activeGamut = ColorEngine.activeProfileName(display: d)
+      self.info(colorMenu, "当前色域 · " + activeGamut, "swatchpalette")
+      self.info(
+        colorMenu, hdr.summary, hdr.supportsHDR ? "sun.max.trianglebadge.exclamationmark" : "display")
       if hdr.supportsHDR {
         self.info(colorMenu, "HDR 模式下软件色彩可能降低动态范围", "exclamationmark.triangle")
+      }
+      let gamutMenu = self.group(colorMenu, "切换色域（ICC）", "circle.grid.cross")
+      let currentURL = ColorEngine.currentProfileURL(display: d)?.standardizedFileURL
+      let defItem = self.action(
+        gamutMenu, "恢复系统默认色域", "arrow.uturn.backward.circle", #selector(switchGamut(_:)))
+      defItem.representedObject = (d, Optional<URL>.none)
+      if currentURL == nil { defItem.state = .on }
+      gamutMenu.addItem(.separator())
+      for p in ColorEngine.installedProfiles(displayOnly: true) {
+        let row = self.action(
+          gamutMenu, p.shortLabel == p.name ? p.shortLabel : "\(p.shortLabel) · \(p.name)",
+          "eyedropper", #selector(switchGamut(_:)))
+        row.representedObject = (d, Optional<URL>.some(p.url))
+        row.toolTip = p.description
+        if currentURL == p.url.standardizedFileURL { row.state = .on }
+      }
+      if !builtin(d), let preset = ColorEngine.shared.ddcColorCaps[d]?.colorPreset {
+        let ddcMenu = self.group(colorMenu, "硬件色彩预设（DDC）", "dial.medium")
+        for code in ColorEngine.ddcColorPresetOptions(max: preset.max) {
+          let row = self.action(
+            ddcMenu, ColorEngine.ddcColorPresetLabel(code), "slider.horizontal.2.square",
+            #selector(switchDDCColorPreset(_:)))
+          row.representedObject = (d, code)
+          if preset.value == code { row.state = .on }
+        }
       }
       colorMenu.addItem(.separator())
       let st = ColorEngine.shared.state(for: d)
@@ -325,6 +353,21 @@ extension Dial {
       let resetItem = self.action(colorMenu, "恢复此屏幕色彩", "arrow.counterclockwise", #selector(resetSingleColor(_:)))
       resetItem.representedObject = d
       if #available(macOS 27.0, *) { self.showIcons(colorMenu) }
+    }
+  }
+  @objc func switchGamut(_ sender: NSMenuItem) {
+    guard let (d, url) = sender.representedObject as? (UInt32, URL?) else { return }
+    let ok = ColorEngine.setCustomProfile(display: d, profileURL: url)
+    Studio.shared.status = ok
+      ? (url == nil ? "已恢复系统默认色域" : "已切换色域 · " + ColorEngine.activeProfileName(display: d))
+      : "色域切换失败（可能需要系统权限）"
+  }
+  @objc func switchDDCColorPreset(_ sender: NSMenuItem) {
+    guard let (d, code) = sender.representedObject as? (UInt32, Int) else { return }
+    ColorEngine.shared.setDDCColorPreset(display: d, code: code) { ok in
+      Studio.shared.status = ok
+        ? "硬件色彩预设 · " + ColorEngine.ddcColorPresetLabel(code)
+        : "硬件色彩预设切换失败"
     }
   }
   @objc func resetSingleColor(_ sender: NSMenuItem) {

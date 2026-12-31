@@ -170,9 +170,9 @@ class Dial: NSObject, NSMenuDelegate, NSWindowDelegate {
       let baseKey = screenKey(d)
       let key = baseKey + (onlineDuplicates.contains(baseKey) ? "-session-\(d)" : "")
       let closed = UserDefaults.standard.bool(forKey: "fold." + key)
-      let title =
-        (builtIn ? "内建 Retina 显示屏" : name)
-        + (CGDisplayIsMain(d) != 0 ? "  ·  主屏" : "")
+      let fallbackName = builtIn ? "内建 Retina 显示屏" : name
+      let displayTitle = Studio.shared.displayName(for: baseKey, fallback: fallbackName)
+      let title = displayTitle + (CGDisplayIsMain(d) != 0 ? "  ·  主屏" : "")
       let header = action(
         menu, title + (closed ? "    ▸" : "    ▾"), builtIn ? "laptopcomputer" : "display",
         #selector(fold(_:)))

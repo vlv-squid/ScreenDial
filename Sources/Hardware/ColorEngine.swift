@@ -54,19 +54,33 @@ struct HDRStatus: Equatable {
 struct ColorProfileInfo: Identifiable, Equatable {
   let url: URL
   let name: String
+  let description: String
+  let shortLabel: String
+  let priority: Int
   var id: String { url.path }
 }
 
 struct DDCColorCapabilities: Equatable {
-  var supportsColorPreset = false
-  var supportsRed = false
-  var supportsGreen = false
-  var supportsBlue = false
+  var colorPreset: (value: Int, max: Int)?
+  var redGain: (value: Int, max: Int)?
+  var greenGain: (value: Int, max: Int)?
+  var blueGain: (value: Int, max: Int)?
+  var supportsColorPreset: Bool { colorPreset != nil }
+  var supportsRGB: Bool { redGain != nil || greenGain != nil || blueGain != nil }
   var summary: String {
     var list = [String]()
-    if supportsColorPreset { list.append("色温预设") }
-    if supportsRed || supportsGreen || supportsBlue { list.append("RGB 增益") }
+    if let p = colorPreset {
+      list.append("色温预设 \(ColorEngine.ddcColorPresetLabel(p.value))")
+    }
+    if supportsRGB { list.append("RGB 增益") }
     return list.isEmpty ? "未检测到硬件色彩 VCP 支持" : "支持：" + list.joined(separator: "、")
+  }
+  static func == (lhs: DDCColorCapabilities, rhs: DDCColorCapabilities) -> Bool {
+    lhs.colorPreset?.value == rhs.colorPreset?.value
+      && lhs.colorPreset?.max == rhs.colorPreset?.max
+      && lhs.redGain?.value == rhs.redGain?.value
+      && lhs.greenGain?.value == rhs.greenGain?.value
+      && lhs.blueGain?.value == rhs.blueGain?.value
   }
 }
 
@@ -74,8 +88,53 @@ final class ColorEngine: ObservableObject {
   static let shared = ColorEngine()
   @Published private(set) var states = [UInt32: ColorState]()
   @Published private(set) var ddcColorCaps = [UInt32: DDCColorCapabilities]()
+  @Published private(set) var profileRevision = 0
   private var baselines = [UInt32: Curve]()
   var hasActiveAdjustments: Bool { !baselines.isEmpty }
+  // MCCS 0x14 (Select Color Preset) standard code labels
+  static func ddcColorPresetLabel(_ code: Int) -> String {
+    switch code {
+    case 1: return "sRGB"
+    case 2: return "原生"
+    case 4: return "5000K"
+    case 5: return "6500K"
+    case 6: return "7500K"
+    case 7: return "8200K"
+    case 8: return "9300K"
+    case 9: return "10000K"
+    case 11: return "自定义 1"
+    case 12: return "自定义 2"
+    case 13: return "自定义 3"
+    default: return "预设 \(code)"
+    }
+  }
+  static func ddcColorPresetOptions(max maximum: Int) -> [Int] {
+    let standard = [1, 2, 4, 5, 6, 7, 8, 9, 11, 12, 13]
+    let matched = standard.filter { $0 <= maximum }
+    if matched.isEmpty && maximum >= 1 { return Array(1...min(maximum, 16)) }
+    return matched
+  }
+  static func isDisplayRGBHeader(_ header: Data) -> Bool {
+    guard header.count >= 20 else { return false }
+    let devClass = header.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 12, as: UInt32.self) }
+    let space = header.withUnsafeBytes { $0.loadUnaligned(fromByteOffset: 16, as: UInt32.self) }
+    // ICC signatures: 'mntr' = 0x6D6E7472, 'RGB ' = 0x52474220 (host or big-endian)
+    let isMonitor = (devClass == 0x6D6E_7472) || (devClass == 0x7274_6E6D)
+    let isRGB = (space == 0x5247_4220) || (space == 0x2042_4752)
+    return isMonitor && isRGB
+  }
+  static func gamutMetadata(name: String, desc: String) -> (short: String, priority: Int) {
+    let key = (name + " " + desc).lowercased()
+    if key.contains("display p3") { return ("Display P3", 1) }
+    if key.contains("srgb") { return ("sRGB", 2) }
+    if key.contains("adobe") { return ("Adobe RGB", 3) }
+    if key.contains("dci") && key.contains("p3") { return ("DCI-P3", 4) }
+    if key.contains("709") { return ("Rec.709", 5) }
+    if key.contains("2020") { return ("Rec.2020", 6) }
+    if key.contains("romm") || key.contains("prophoto") { return ("ROMM RGB", 7) }
+    if key.contains("aces") { return ("ACEScg", 8) }
+    return (name, 50)
+  }
 
   func state(for d: UInt32) -> ColorState {
     states[d] ?? ColorState()
@@ -214,17 +273,73 @@ final class ColorEngine: ObservableObject {
         return
       }
       let caps = DDCColorCapabilities(
-        supportsColorPreset: Hardware.ddc(s, 0x14) != nil,
-        supportsRed: Hardware.ddc(s, 0x16) != nil,
-        supportsGreen: Hardware.ddc(s, 0x18) != nil,
-        supportsBlue: Hardware.ddc(s, 0x1A) != nil
+        colorPreset: Hardware.ddc(s, 0x14),
+        redGain: Hardware.ddc(s, 0x16),
+        greenGain: Hardware.ddc(s, 0x18),
+        blueGain: Hardware.ddc(s, 0x1A)
       )
       DispatchQueue.main.async { self?.ddcColorCaps[d] = caps }
     }
   }
 
-  // Public ColorSync ICC profile enumeration (read-only).
-  static func installedProfiles() -> [ColorProfileInfo] {
+  func setDDCColorPreset(display d: UInt32, code: Int, onDone: ((Bool) -> Void)? = nil) {
+    guard !builtin(d), !Hardware.onlineDuplicateKeys().contains(screenKey(d)) else {
+      onDone?(false)
+      return
+    }
+    let identity = screenKey(d)
+    Dial.bus.async { [weak self] in
+      guard CGDisplayIsOnline(d) != 0, screenKey(d) == identity, let s = Hardware.service(d),
+        Hardware.ddc(s, 0x14, code) != nil
+      else {
+        DispatchQueue.main.async { onDone?(false) }
+        return
+      }
+      usleep(160000)
+      let verified = Hardware.ddc(s, 0x14)
+      DispatchQueue.main.async {
+        if let verified {
+          var caps = self?.ddcColorCaps[d] ?? DDCColorCapabilities()
+          caps.colorPreset = verified
+          self?.ddcColorCaps[d] = caps
+        }
+        onDone?(verified != nil)
+      }
+    }
+  }
+
+  func setDDCGain(display d: UInt32, vcp: UInt8, value: Int, onDone: ((Bool) -> Void)? = nil) {
+    guard !builtin(d), !Hardware.onlineDuplicateKeys().contains(screenKey(d)),
+      [0x16, 0x18, 0x1A].contains(Int(vcp))
+    else {
+      onDone?(false)
+      return
+    }
+    let identity = screenKey(d)
+    Dial.bus.async { [weak self] in
+      guard CGDisplayIsOnline(d) != 0, screenKey(d) == identity, let s = Hardware.service(d),
+        Hardware.ddc(s, vcp, value) != nil
+      else {
+        DispatchQueue.main.async { onDone?(false) }
+        return
+      }
+      usleep(140000)
+      let verified = Hardware.ddc(s, vcp)
+      DispatchQueue.main.async {
+        if let verified {
+          var caps = self?.ddcColorCaps[d] ?? DDCColorCapabilities()
+          if vcp == 0x16 { caps.redGain = verified }
+          if vcp == 0x18 { caps.greenGain = verified }
+          if vcp == 0x1A { caps.blueGain = verified }
+          self?.ddcColorCaps[d] = caps
+        }
+        onDone?(verified != nil)
+      }
+    }
+  }
+
+  // Public ColorSync ICC profile enumeration filtered strictly to display RGB color spaces.
+  static func installedProfiles(displayOnly: Bool = true) -> [ColorProfileInfo] {
     var list = [ColorProfileInfo]()
     let dirs = [
       "/System/Library/ColorSync/Profiles",
@@ -238,13 +353,59 @@ final class ColorEngine: ObservableObject {
         at: url, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles])
       else { continue }
       for item in items where ["icc", "icm"].contains(item.pathExtension.lowercased()) {
-        if seen.insert(item.path).inserted {
-          let name = item.deletingPathExtension().lastPathComponent
-          list.append(ColorProfileInfo(url: item, name: name))
+        guard seen.insert(item.path).inserted else { continue }
+        let name = item.deletingPathExtension().lastPathComponent
+        var err: Unmanaged<CFError>?
+        let prof = ColorSyncProfileCreateWithURL(item as CFURL, &err)?.takeRetainedValue()
+        if displayOnly {
+          guard let prof,
+            let header = ColorSyncProfileCopyHeader(prof)?.takeRetainedValue() as Data?,
+            isDisplayRGBHeader(header)
+          else { continue }
         }
+        let desc = prof.flatMap {
+          ColorSyncProfileCopyDescriptionString($0)?.takeRetainedValue() as String?
+        } ?? name
+        let meta = gamutMetadata(name: name, desc: desc)
+        list.append(
+          ColorProfileInfo(
+            url: item, name: name, description: desc, shortLabel: meta.short,
+            priority: meta.priority))
       }
     }
-    return list.sorted { $0.name.localizedCaseInsensitiveCompare($1.name) == .orderedAscending }
+    return list.sorted {
+      if $0.priority != $1.priority { return $0.priority < $1.priority }
+      return $0.shortLabel.localizedCaseInsensitiveCompare($1.shortLabel) == .orderedAscending
+    }
+  }
+
+  static func activeProfileName(display d: UInt32) -> String {
+    if let url = currentProfileURL(display: d) {
+      let name = url.deletingPathExtension().lastPathComponent
+      var err: Unmanaged<CFError>?
+      let prof = ColorSyncProfileCreateWithURL(url as CFURL, &err)?.takeRetainedValue()
+      let desc = prof.flatMap {
+        ColorSyncProfileCopyDescriptionString($0)?.takeRetainedValue() as String?
+      } ?? name
+      return gamutMetadata(name: name, desc: desc).short
+    }
+    if let uuid = CGDisplayCreateUUIDFromDisplayID(d)?.takeRetainedValue(),
+      let info = ColorSyncDeviceCopyDeviceInfo(
+        kColorSyncDisplayDeviceClass.takeUnretainedValue(), uuid)?.takeRetainedValue()
+        as? [String: Any],
+      let factory = info["FactoryProfiles"] as? [String: Any],
+      let entry = factory["1"] as? [String: Any],
+      let rawURL = (entry["DeviceProfileURL"] as? URL)
+        ?? (entry["DeviceProfileURL"] as? String).map(URL.init(fileURLWithPath:))
+    {
+      return "默认 · " + rawURL.deletingPathExtension().lastPathComponent
+    }
+    if let s = NSScreen.screens.first(where: {
+      ($0.deviceDescription[.init("NSScreenNumber")] as? UInt32) == d
+    }), let csName = s.colorSpace?.localizedName, !csName.isEmpty {
+      return "默认 · " + csName
+    }
+    return "系统默认"
   }
 
   static func currentProfileURL(display d: UInt32) -> URL? {
@@ -258,11 +419,15 @@ final class ColorEngine: ObservableObject {
     return url
   }
 
-  static func setCustomProfile(display d: UInt32, profileURL: URL?) -> Bool {
+  @discardableResult static func setCustomProfile(display d: UInt32, profileURL: URL?) -> Bool {
     guard let uuid = CGDisplayCreateUUIDFromDisplayID(d)?.takeRetainedValue() else { return false }
     let value: Any = profileURL.map { $0 as CFURL } ?? (kCFNull as Any)
     let dict = [kColorSyncDeviceDefaultProfileID.takeUnretainedValue() as String: value] as CFDictionary
-    return ColorSyncDeviceSetCustomProfiles(
+    let ok = ColorSyncDeviceSetCustomProfiles(
       kColorSyncDisplayDeviceClass.takeUnretainedValue(), uuid, dict)
+    if ok {
+      DispatchQueue.main.async { shared.profileRevision += 1 }
+    }
+    return ok
   }
 }

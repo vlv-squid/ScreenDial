@@ -79,7 +79,19 @@ final class Studio: NSObject, ObservableObject {
   @Published var diagLines = [String]()
   @Published var copiedDiag = false
   @Published var iccProfiles = [ColorProfileInfo]()
+  @Published var aliases = [String: String]()
   @Published var step = 5
+  func displayName(for key: String, fallback: String) -> String {
+    guard let custom = aliases[key]?.trimmingCharacters(in: .whitespacesAndNewlines),
+      !custom.isEmpty
+    else { return fallback }
+    return custom
+  }
+  func setAlias(_ raw: String, for key: String) {
+    let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
+    if trimmed.isEmpty { aliases.removeValue(forKey: key) } else { aliases[key] = trimmed }
+    prefs.set(aliases, forKey: "displayAliases")
+  }
   @Published var target = 0
   @Published var selected = 0
   @Published var page = 0
@@ -156,6 +168,7 @@ final class Studio: NSObject, ObservableObject {
     mediaKeys = prefs.bool(forKey: "mediaKeys")
     mediaMode = prefs.integer(forKey: "mediaMode")
     mediaFixedKey = prefs.string(forKey: "mediaFixedKey") ?? ""
+    aliases = prefs.dictionary(forKey: "displayAliases") as? [String: String] ?? [:]
     selected = min(2, max(0, prefs.integer(forKey: "selected")))
     target = prefs.integer(forKey: "target")
     step = prefs.integer(forKey: "step")
@@ -470,7 +483,7 @@ struct Preferences: View {
           Button {
             model.page = i
             if i == 1 && model.iccProfiles.isEmpty {
-              model.iccProfiles = ColorEngine.installedProfiles()
+              model.iccProfiles = ColorEngine.installedProfiles(displayOnly: true)
             }
             if i == 5 {
               model.diagLines = Hardware.diagnoseLines()
@@ -514,37 +527,96 @@ struct Preferences: View {
             }
           }
         } else if model.page == 1 {
+          let _ = color.profileRevision
           ScrollView {
             VStack(alignment: .leading, spacing: 12) {
-              ForEach(NSScreen.screens.compactMap { s -> (UInt32, String)? in
+              ForEach(NSScreen.screens.compactMap { s -> (UInt32, String, String)? in
                 guard let id = s.deviceDescription[.init("NSScreenNumber")] as? UInt32 else {
                   return nil
                 }
-                let name = builtin(id) ? "内建 Retina 显示屏" : (s.localizedName.isEmpty ? "外接显示器 \(id)" : s.localizedName)
-                return (id, name)
+                let fallback = builtin(id) ? "内建 Retina 显示屏" : (s.localizedName.isEmpty ? "外接显示器 \(id)" : s.localizedName)
+                let key = screenKey(id)
+                return (id, fallback, key)
               }, id: \.0) { entry in
                 let d = entry.0
+                let fallback = entry.1
+                let key = entry.2
+                let displayTitle = model.displayName(for: key, fallback: fallback)
                 let st = color.state(for: d)
                 let hdr = HDRStatus.inspect(display: d)
                 let modeLabel = CGDisplayCopyDisplayMode(d)?.label ?? "未知模式"
-                let currentICC = ColorEngine.currentProfileURL(display: d)?.path ?? ""
+                let currentURL = ColorEngine.currentProfileURL(display: d)?.standardizedFileURL
+                let currentICC = currentURL?.path ?? ""
+                let activeGamut = ColorEngine.activeProfileName(display: d)
+                let quickGamuts = Array(model.iccProfiles.prefix(5))
                 GroupBox {
                   VStack(alignment: .leading, spacing: 8) {
                     HStack {
-                      Label(entry.1, systemImage: builtin(d) ? "laptopcomputer" : "display")
+                      Label(displayTitle, systemImage: builtin(d) ? "laptopcomputer" : "display")
                         .font(.headline)
                       if CGDisplayIsMain(d) != 0 {
                         Text("主屏").font(.caption2).padding(.horizontal, 6).padding(.vertical, 2)
                           .background(Color.accentColor.opacity(0.18), in: Capsule())
                       }
                       Spacer()
+                      TextField("自定义名称", text: Binding(
+                        get: { model.aliases[key] ?? "" },
+                        set: { model.setAlias($0, for: key) }
+                      )).textFieldStyle(.roundedBorder).frame(width: 124).controlSize(.small)
                       Button("恢复色彩") {
                         _ = color.reset(d)
-                        model.status = "已恢复「\(entry.1)」原始色彩"
+                        model.status = "已恢复「\(displayTitle)」原始色彩"
                       }.controlSize(.small)
                     }
                     Text("\(modeLabel)  ·  \(hdr.summary)")
                       .font(.caption).foregroundStyle(hdr.supportsHDR ? .orange : .secondary)
+                    VStack(alignment: .leading, spacing: 6) {
+                      HStack {
+                        Text("当前色域：\(activeGamut)").font(.caption.weight(.medium))
+                        Spacer()
+                        Button("恢复默认色域") {
+                          let ok = ColorEngine.setCustomProfile(display: d, profileURL: nil)
+                          model.status = ok ? "已恢复系统默认色域" : "恢复默认色域失败"
+                        }.controlSize(.mini).disabled(currentURL == nil)
+                      }
+                      if !quickGamuts.isEmpty {
+                        HStack(spacing: 6) {
+                          ForEach(quickGamuts) { p in
+                            let isSelected = currentURL == p.url.standardizedFileURL
+                            Group {
+                              if isSelected {
+                                Button(p.shortLabel) {
+                                  applyGamut(d, profile: p)
+                                }.buttonStyle(.borderedProminent)
+                              } else {
+                                Button(p.shortLabel) {
+                                  applyGamut(d, profile: p)
+                                }.buttonStyle(.bordered)
+                              }
+                            }.controlSize(.small)
+                          }
+                        }
+                      }
+                      if !model.iccProfiles.isEmpty {
+                        Picker("全部显示色域（ICC）", selection: Binding(
+                          get: { currentICC },
+                          set: { path in
+                            let url = path.isEmpty ? nil : URL(fileURLWithPath: path)
+                            let ok = ColorEngine.setCustomProfile(display: d, profileURL: url)
+                            model.status = ok
+                              ? (url == nil ? "已恢复系统默认色域" : "已切换色域 · " + ColorEngine.activeProfileName(display: d))
+                              : "色域切换失败（可能需要系统权限）"
+                          }
+                        )) {
+                          Text("系统默认（原生）").tag("")
+                          ForEach(model.iccProfiles) { p in
+                            Text(p.shortLabel == p.name ? p.shortLabel : "\(p.shortLabel) · \(p.name)")
+                              .tag(p.url.standardizedFileURL.path)
+                          }
+                        }.controlSize(.small)
+                      }
+                    }
+                    Divider()
                     colorRow("超低亮度", value: st.brightnessDim, range: 20...100) {
                       _ = color.setDimming(d, $0)
                     }
@@ -562,20 +634,42 @@ struct Preferences: View {
                       rgbControl("G", value: st.greenGain) { _ = color.setRGB(d, r: st.redGain, g: $0, b: st.blueGain) }
                       rgbControl("B", value: st.blueGain) { _ = color.setRGB(d, r: st.redGain, g: st.greenGain, b: $0) }
                     }
-                    if !model.iccProfiles.isEmpty {
-                      Picker("ICC 配置文件", selection: Binding(
-                        get: { currentICC },
-                        set: { path in
-                          let url = path.isEmpty ? nil : URL(fileURLWithPath: path)
-                          model.status = ColorEngine.setCustomProfile(display: d, profileURL: url)
-                            ? "已切换色彩配置文件" : "色彩配置文件切换失败（可能需要系统权限）"
+                    if !builtin(d), let caps = color.ddcColorCaps[d] {
+                      if let preset = caps.colorPreset {
+                        Picker("硬件色彩预设（DDC 0x14）", selection: Binding(
+                          get: { preset.value },
+                          set: { code in
+                            color.setDDCColorPreset(display: d, code: code) { ok in
+                              model.status = ok
+                                ? "硬件色彩预设 · " + ColorEngine.ddcColorPresetLabel(code)
+                                : "硬件色彩预设切换失败"
+                            }
+                          }
+                        )) {
+                          ForEach(ColorEngine.ddcColorPresetOptions(max: preset.max), id: \.self) { code in
+                            Text(ColorEngine.ddcColorPresetLabel(code)).tag(code)
+                          }
+                        }.controlSize(.small)
+                      }
+                      if caps.supportsRGB {
+                        HStack(spacing: 10) {
+                          if let r = caps.redGain {
+                            ddcGainStepper("硬件 R", value: r.value, max: r.max) { v in
+                              color.setDDCGain(display: d, vcp: 0x16, value: v)
+                            }
+                          }
+                          if let g = caps.greenGain {
+                            ddcGainStepper("硬件 G", value: g.value, max: g.max) { v in
+                              color.setDDCGain(display: d, vcp: 0x18, value: v)
+                            }
+                          }
+                          if let b = caps.blueGain {
+                            ddcGainStepper("硬件 B", value: b.value, max: b.max) { v in
+                              color.setDDCGain(display: d, vcp: 0x1A, value: v)
+                            }
+                          }
                         }
-                      )) {
-                        Text("系统默认").tag("")
-                        ForEach(model.iccProfiles) { p in
-                          Text(p.name).tag(p.url.path)
-                        }
-                      }.controlSize(.small)
+                      }
                     }
                     HStack {
                       if !builtin(d) {
@@ -594,7 +688,7 @@ struct Preferences: View {
                   }.padding(8)
                 }
               }
-              Text("软件亮度、色温、Gamma 与 RGB 通过统一 ColorEngine 曲线合成，退出应用自动恢复；HDR 开关因 macOS 无公开 API，保留状态检测与系统设置跳转。")
+              Text("ICC 色域切换由 macOS ColorSync 管理（仅筛选显示器 RGB 描述文件，可一键恢复系统默认）；DDC 0x14 切换外屏固件色彩预设（具体档位随显示器型号而异）。HDR 开关因 macOS 无公开 API，保留状态检测与系统设置跳转。")
                 .font(.caption).foregroundStyle(.secondary)
             }
           }
@@ -802,6 +896,22 @@ struct Preferences: View {
         Label(model.status, systemImage: "info.circle").foregroundStyle(.secondary)
       }.padding(26).padding(.top, 16).frame(maxWidth: .infinity, alignment: .leading)
     }.frame(width: 780, height: 560).ignoresSafeArea()
+  }
+  private func applyGamut(_ d: UInt32, profile p: ColorProfileInfo) {
+    let ok = ColorEngine.setCustomProfile(display: d, profileURL: p.url)
+    model.status = ok ? "已切换色域 · \(p.shortLabel)" : "色域切换失败（可能需要系统权限）"
+  }
+  private func ddcGainStepper(
+    _ label: String, value: Int, max maximum: Int, onChange: @escaping (Int) -> Void
+  ) -> some View {
+    Stepper(
+      "\(label) \(value)",
+      value: Binding(
+        get: { value },
+        set: { onChange(min(maximum, max(0, $0))) }
+      ),
+      in: 0...max(1, maximum)
+    ).font(.caption.monospacedDigit()).controlSize(.small)
   }
   private func colorRow(
     _ label: String, value: Int, range: ClosedRange<Int>, onChange: @escaping (Int) -> Void

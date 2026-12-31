@@ -183,6 +183,42 @@ let probeMsg = ColorEngine.hdrSymbolProbe()
 precondition(!probeMsg.isEmpty)
 print("PASS: ColorEngine LUT composition, clamping, HDR status, ICC list (\(iccCount)), HDR probe")
 
+// Color gamut filtering (monitor RGB only), labels, DDC 0x14 presets, and display aliases
+var fakeMonitorRGB = Data(repeating: 0, count: 20)
+fakeMonitorRGB.replaceSubrange(12..<16, with: Array("rtnm".utf8))
+fakeMonitorRGB.replaceSubrange(16..<20, with: Array(" BGR".utf8))
+precondition(ColorEngine.isDisplayRGBHeader(fakeMonitorRGB))
+var fakeCMYK = Data(repeating: 0, count: 20)
+fakeCMYK.replaceSubrange(12..<16, with: Array("rtrp".utf8))
+fakeCMYK.replaceSubrange(16..<20, with: Array("KYMC".utf8))
+precondition(!ColorEngine.isDisplayRGBHeader(fakeCMYK))
+precondition(!ColorEngine.isDisplayRGBHeader(Data([1, 2, 3])))
+
+let rawICC = ColorEngine.installedProfiles(displayOnly: false)
+let displayICC = ColorEngine.installedProfiles(displayOnly: true)
+precondition(displayICC.count <= rawICC.count)
+precondition(!displayICC.contains { $0.name.lowercased().contains("cmyk") })
+precondition(!displayICC.contains { $0.name.lowercased().contains("sepia") })
+precondition(displayICC.contains { $0.shortLabel == "Display P3" })
+precondition(displayICC.contains { $0.shortLabel == "sRGB" })
+
+precondition(ColorEngine.gamutMetadata(name: "AdobeRGB1998", desc: "Adobe RGB (1998)").short == "Adobe RGB")
+precondition(ColorEngine.gamutMetadata(name: "ITU-709", desc: "Rec. ITU-R BT.709-5").short == "Rec.709")
+precondition(ColorEngine.gamutMetadata(name: "ITU-2020", desc: "Rec. ITU-R BT.2020-1").short == "Rec.2020")
+precondition(ColorEngine.ddcColorPresetLabel(1) == "sRGB")
+precondition(ColorEngine.ddcColorPresetLabel(5) == "6500K")
+precondition(ColorEngine.ddcColorPresetLabel(11) == "自定义 1")
+precondition(ColorEngine.ddcColorPresetLabel(99) == "预设 99")
+precondition(ColorEngine.ddcColorPresetOptions(max: 11).contains(5))
+precondition(!ColorEngine.ddcColorPresetOptions(max: 11).contains(12))
+
+Studio.shared.aliases["test-alias-key"] = "  主办公屏  "
+precondition(Studio.shared.displayName(for: "test-alias-key", fallback: "默认屏") == "主办公屏")
+Studio.shared.aliases["test-alias-key"] = "   "
+precondition(Studio.shared.displayName(for: "test-alias-key", fallback: "默认屏") == "默认屏")
+Studio.shared.aliases.removeValue(forKey: "test-alias-key")
+print("PASS: gamut filtering (\(displayICC.count)/\(rawICC.count) display RGB), DDC 0x14 labels, display aliases")
+
 // Burst coalescing & non-100 DDC range using mock transport (no hardware writes)
 let mockQueue = DispatchQueue(label: "ScreenDial.MockDDC")
 var mockReads = 0
