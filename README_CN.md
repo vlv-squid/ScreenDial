@@ -1,29 +1,33 @@
 <div align="center">
 
-<img src="docs/icon.png" width="116" height="116" alt="ScreenDial 应用图标">
+<img src="docs/hero.jpg" width="100%" alt="ScreenDial 双屏联动示意图">
 
-# ScreenDial
-
-**轻量、原生、零第三方依赖的 macOS 菜单栏显示器管理工具**
+**用 Mac 的亮度键控制两块屏幕，在菜单栏切换 HiDPI 和刷新率。**
 
 [English](README.md) · **简体中文**
 
 [![Build](https://github.com/vlv-squid/ScreenDial/actions/workflows/release.yml/badge.svg)](https://github.com/vlv-squid/ScreenDial/actions/workflows/release.yml)
 ![Platform](https://img.shields.io/badge/macOS-15%2B%20%7C%20Apple%20Silicon-16181d?logo=apple)
 ![Swift](https://img.shields.io/badge/Swift-AppKit%20%2B%20SwiftUI-F05138?logo=swift&logoColor=white)
-[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE)
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](LICENSE)
 
 [下载 DMG 安装包](https://github.com/vlv-squid/ScreenDial/releases/latest) · [核心功能](#核心功能) · [安装与快速开始](#安装与快速开始) · [本地构建](#本地构建) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/vlv-squid/ScreenDial/issues/new/choose)
-
-<br>
-
-<img src="docs/presets.png" width="760" alt="ScreenDial 设置窗口，按屏幕保存办公、阅读及影音参数">
 
 </div>
 
 ---
 
-在菜单栏切换 HiDPI 与刷新率，用 **原生 `F1/F2/F10–F12` 功能键** 或自定义快捷键调节每块屏幕的亮度与音量；快捷切换 **显示器 RGB 色域（ICC）** 与 **外屏 DDC `0x14` 硬件色彩预设**，通过统一色彩管线调节超低亮度、暖色温、Gamma 与 RGB 增益；为办公、阅读、影音保存双屏预设，并在唤醒或重连后自动恢复。
+## 3.7.3 更新了什么？
+
+展开菜单后，按键盘亮度键、音量键或静音键，内屏亮度、系统音量百分比和静音图标会随系统变化。关闭菜单后，ScreenDial 会停止这次同步。外接显示器的 DDC 音量与 Mac 系统音量独立。
+
+## 让两块屏幕一起调亮
+
+1. 在外接显示器的实体菜单里打开 DDC/CI，并确认 ScreenDial 可以调节它的亮度。
+2. 打开 **设置 → 键盘快捷键**，启用原生功能键接管，按提示授予辅助功能权限，选择多屏同步。
+3. 按 F1 或 F2 试调亮度。调好后，打开 **配置预设**，把每块屏幕的参数保存到办公、阅读或影音。
+
+<img src="docs/presets-zh.png" width="760" alt="配置预设页中两块屏幕的办公、阅读和影音参数">
 
 ## 核心功能
 
@@ -38,9 +42,9 @@
 
 <div align="center">
 
-| 显示器、色域切换与 HDR | 诊断与关于 |
+| 显示器、色域与 HDR | 睡眠唤醒与重连恢复 |
 | :---: | :---: |
-| <img src="docs/displays.png" width="372" alt="显示器设置页，含 ColorEngine 滑块、ICC 色域切换与 HDR 状态"> | <img src="docs/about.png" width="372" alt="诊断与关于页，含 MITNC-1.1 与脱敏硬件诊断"> |
+| <img src="docs/displays-zh.png" width="372" alt="显示器设置页，含 ColorEngine 滑块、ICC 色域切换与 HDR 状态"> | <img src="docs/recovery-zh.png" width="372" alt="唤醒与重连时恢复预设"> |
 
 | 亮度 HUD | 音量 HUD |
 | :---: | :---: |
@@ -65,7 +69,7 @@
 ### 快捷键与权限
 
 <div align="center">
-<img src="docs/shortcuts.png" width="720" alt="快捷键录制、控制目标、调节步长和 HUD 开关">
+<img src="docs/shortcuts-zh.png" width="720" alt="快捷键录制、控制目标、调节步长和 HUD 开关">
 </div>
 
 | 默认快捷键 | 功能 |
@@ -118,7 +122,7 @@ Scripts/      # Icon.swift、build.sh、test.sh、package.sh
 docs/         # 应用图标与 README 截图
 ```
 
-## 路线图
+## 版本历史与路线图
 
 - **V3.4**：核心稳定性与性能优化、DDC 指令合并、原生功能键、通用 HiDPI 派生、GitHub Releases 自动更新与 DMG 安装包
 - **V3.5**：目录重组与多文件编译、统一色彩引擎、HDR/EDR 状态检测、独立「显示器」设置页与 `MITNC-1.1` 发布包

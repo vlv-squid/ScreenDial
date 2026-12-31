@@ -32,7 +32,11 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: ScreenDial-arm64
-          path: dist/*
+          path: |
+            dist/ScreenDial-*.dmg
+            dist/ScreenDial-*.zip
+            dist/SHA256SUMS
+            dist/CHANGELOG.md
           if-no-files-found: error
   publish:
     needs: verify

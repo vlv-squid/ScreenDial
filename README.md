@@ -1,29 +1,33 @@
 <div align="center">
 
-<img src="docs/icon.png" width="116" height="116" alt="ScreenDial App Icon">
+<img src="docs/hero.jpg" width="100%" alt="ScreenDial on two displays with one continuous wallpaper">
 
-# ScreenDial
-
-**A lightweight, native, zero-dependency macOS menu bar display manager**
+**Control both displays with your Mac’s brightness keys. Switch HiDPI modes and refresh rates from the menu bar.**
 
 **English** · [简体中文](README_CN.md)
 
 [![Build](https://github.com/vlv-squid/ScreenDial/actions/workflows/release.yml/badge.svg)](https://github.com/vlv-squid/ScreenDial/actions/workflows/release.yml)
 ![Platform](https://img.shields.io/badge/macOS-15%2B%20%7C%20Apple%20Silicon-16181d?logo=apple)
 ![Swift](https://img.shields.io/badge/Swift-AppKit%20%2B%20SwiftUI-F05138?logo=swift&logoColor=white)
-[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE)
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](LICENSE)
 
 [Download DMG](https://github.com/vlv-squid/ScreenDial/releases/latest) · [Features](#features) · [Install](#installation) · [Build Locally](#build-locally) · [Changelog](CHANGELOG.md) · [Report an Issue](https://github.com/vlv-squid/ScreenDial/issues/new/choose)
-
-<br>
-
-<img src="docs/presets.png" width="760" alt="ScreenDial preferences window saving Office, Reading, and Cinema display presets">
 
 </div>
 
 ---
 
-Switch HiDPI modes and refresh rates from the menu bar, control per-display brightness and volume with **native `F1/F2/F10–F12` media keys** or custom shortcuts, switch **monitor RGB color gamuts (ICC)** and **DDC `0x14` hardware color presets**, adjust software ultra-low dimming/warmth/gamma/RGB via a unified color pipeline, and automatically restore Office/Reading/Cinema presets on wake or reconnect.
+## What changed in 3.7.3?
+
+With the menu open, press a brightness, volume or mute key. The built-in brightness slider, system volume percentage and mute icon follow macOS. ScreenDial stops listening for these changes when you close the menu. External DDC speaker volume stays independent of system volume.
+
+## Adjust two displays together
+
+1. Enable DDC/CI in the monitor’s on-screen menu. Check that ScreenDial can adjust its brightness.
+2. In **Settings → Shortcuts**, enable native media key capture, grant Accessibility access when prompted and select the multi-display sync target.
+3. Press F1 or F2 to adjust brightness. Open **Presets** and save your settings for each display under Office, Reading or Cinema.
+
+<img src="docs/presets-en.png" width="760" alt="Office, Reading and Cinema presets with separate settings for two displays">
 
 ## Features
 
@@ -38,9 +42,9 @@ Switch HiDPI modes and refresh rates from the menu bar, control per-display brig
 
 <div align="center">
 
-| Displays, Color Gamut & HDR | Diagnostics & About |
+| Displays, color profiles and HDR | Recovery after wake or reconnect |
 | :---: | :---: |
-| <img src="docs/displays.png" width="372" alt="Displays tab with ColorEngine sliders, ICC gamut switcher, and HDR status"> | <img src="docs/about.png" width="372" alt="Diagnostics & About tab with MITNC-1.1 and privacy-safe hardware summary"> |
+| <img src="docs/displays-en.png" width="372" alt="Displays tab with ColorEngine sliders, ICC gamut switcher, and HDR status"> | <img src="docs/recovery-en.png" width="372" alt="Choose which preset to restore after wake or reconnect"> |
 
 | Brightness HUD | Volume HUD |
 | :---: | :---: |
@@ -65,7 +69,7 @@ Switch HiDPI modes and refresh rates from the menu bar, control per-display brig
 ### Shortcuts & Permissions
 
 <div align="center">
-<img src="docs/shortcuts.png" width="720" alt="Shortcut recorder, control target, adjustment step, and HUD toggle">
+<img src="docs/shortcuts-en.png" width="720" alt="Shortcut recorder, control target, adjustment step, and HUD toggle">
 </div>
 
 | Default Shortcut | Action |
@@ -118,7 +122,7 @@ Scripts/      # Icon.swift, build.sh, test.sh, package.sh
 docs/         # App icon and README screenshots
 ```
 
-## Roadmap
+## Release history and roadmap
 
 - **V3.4**: Core stability & performance, DDC burst coalescing, native media keys, universal HiDPI derivation, GitHub Releases updater, and DMG packaging
 - **V3.5**: Directory restructure & multi-file `swiftc` build, unified `ColorEngine`, HDR/EDR inspection, dedicated Displays tab, and `MITNC-1.1` release bundles

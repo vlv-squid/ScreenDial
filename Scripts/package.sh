@@ -6,7 +6,7 @@ v=$(cat VERSION)
 echo "$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'
 zsh Scripts/build.sh
 codesign --verify --strict --deep ScreenDial.app
-rm -rf dist
+# Keep user media in dist. Only replace the current package files.
 mkdir -p dist
 arch=$(uname -m)
 zip_name="ScreenDial-$v-$arch.zip"
