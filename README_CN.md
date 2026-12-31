@@ -1,0 +1,128 @@
+<div align="center">
+
+<img src="docs/icon.png" width="116" height="116" alt="ScreenDial 应用图标">
+
+# ScreenDial
+
+**轻量、原生、零第三方依赖的 macOS 菜单栏显示器管理工具**
+
+[English](README.md) · **简体中文**
+
+[![Build](https://github.com/vlv-squid/ScreenDial/actions/workflows/release.yml/badge.svg)](https://github.com/vlv-squid/ScreenDial/actions/workflows/release.yml)
+![Platform](https://img.shields.io/badge/macOS-15%2B%20%7C%20Apple%20Silicon-16181d?logo=apple)
+![Swift](https://img.shields.io/badge/Swift-AppKit%20%2B%20SwiftUI-F05138?logo=swift&logoColor=white)
+[![License: MITNC-1.1](https://img.shields.io/badge/License-MITNC--1.1-red.svg)](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE)
+
+[下载 DMG 安装包](https://github.com/vlv-squid/ScreenDial/releases/latest) · [核心功能](#核心功能) · [安装与快速开始](#安装与快速开始) · [本地构建](#本地构建) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/vlv-squid/ScreenDial/issues/new/choose)
+
+<br>
+
+<img src="docs/presets.png" width="760" alt="ScreenDial 设置窗口，按屏幕保存办公、阅读及影音参数">
+
+</div>
+
+---
+
+在菜单栏切换 HiDPI 与刷新率，用 **原生 `F1/F2/F10–F12` 功能键** 或自定义快捷键调节每块屏幕的亮度与音量；快捷切换 **显示器 RGB 色域（ICC）** 与 **外屏 DDC `0x14` 硬件色彩预设**，通过统一色彩管线调节超低亮度、暖色温、Gamma 与 RGB 增益；为办公、阅读、影音保存双屏预设，并在唤醒或重连后自动恢复。
+
+## 核心功能
+
+| 类别 | 能力 |
+| --- | --- |
+| **显示模式与 HiDPI** | 菜单栏连续缩放滑块、HiDPI / 标准切换、刷新率切换、常用分辨率收藏、切换后 **15 秒确认与自动回滚**、**通用 HiDPI 配置派生**（首次写入自动备份 + 一键恢复）与显示器自定义别名 |
+| **硬件控制（DDC/CI）** | 内屏亮度、软件对比度与内置扬声器音量；外屏 DDC/CI 亮度、对比度与音量，支持 **高频突发指令合并**、任意满量程换算、滚轮微调及重复标识自动保护 |
+| **色彩、色域与 HDR** | 统一 `ColorEngine` 色彩管线（超低亮度 `20–100%`、对比度、暖色温、Gamma、RGB 增益，退出自动恢复）；**显示器 RGB ICC 色域快捷切换**（`Display P3`、`sRGB`、`Adobe RGB`、`DCI-P3`、`Rec.709`、`Rec.2020` 等）；外屏 **DDC `0x14` 硬件色彩预设与 `0x16/0x18/0x1A` RGB 增益**；公开 API **HDR/EDR 状态检测** |
+| **原生功能键与快捷键** | 可选接管 `F1/F2/F10–F12`（鼠标所在外屏并保留内屏系统原生、固定显示器、多屏同步）；另备可自由录制的全局快捷键（含冲突检查与录制期间暂停拦截） |
+| **HUD、预设与恢复** | 目标屏幕底部原生材质 HUD（不抢焦点、不拦截点击）；办公 / 阅读 / 影音预设按屏隔离失败重试；唤醒与重连自动恢复；脱敏「诊断与关于」页面 |
+| **轻量与安全更新** | 纯 Swift 多文件构建（无需 Xcode 工程，零第三方依赖）；内置 GitHub Releases 自动更新检查、进度下载、**`SHA256SUMS` / 包标识 / 版本号 / `codesign` 校验**、原子替换与失败回滚 |
+
+<div align="center">
+
+| 亮度 HUD | 音量 HUD |
+| :---: | :---: |
+| <img src="docs/brightness.png" width="320" alt="外屏亮度浮窗"> | <img src="docs/sound.png" width="320" alt="外屏音量浮窗"> |
+
+</div>
+
+## 安装与快速开始
+
+### DMG 安装包（推荐）
+
+1. 前往 [Releases](https://github.com/vlv-squid/ScreenDial/releases/latest) 下载 `ScreenDial-<version>-arm64.dmg` 与 `SHA256SUMS`。
+2. *（可选）* 校验下载完整性：
+   ```sh
+   shasum -a 256 -c SHA256SUMS --ignore-missing
+   ```
+3. 退出旧版后打开 DMG，将 **ScreenDial.app** 拖入 **Applications**。
+4. 当前为临时签名（未 Apple 公证），如遇提示请在「系统设置 → 隐私与安全性」中放行，或审阅源码后本地构建。
+
+> 每个 Release 同时附带 `ScreenDial-<version>-arm64.zip`，供应用内自动更新与免挂载升级使用。
+
+### 快捷键与权限
+
+<div align="center">
+<img src="docs/shortcuts.png" width="720" alt="快捷键录制、控制目标、调节步长和 HUD 开关">
+</div>
+
+| 默认快捷键 | 功能 |
+| --- | --- |
+| `⌃⌥⌘ ↑ / ↓` | 增减亮度 |
+| `⌃⌥⌘ ← / →` | 降低或提高音量 |
+| `⌃⌥⌘ 1 / 2 / 3` | 办公 / 阅读 / 影音预设 |
+| `⌃⌥⌘ ,` | 打开设置 |
+
+- **原生功能键（`F1/F2/F10–F12`）**：默认关闭。在「ScreenDial 设置 → 键盘快捷键」开启后，按引导授予「辅助功能」权限即可；默认模式下鼠标停在内屏时保留 macOS 原生响应，避免重复调节。
+
+## 兼容性与安全说明
+
+| 功能 | 说明 |
+| --- | --- |
+| **外屏 DDC/CI** | 按厂商、产品和序列号与 `DCPAVServiceProxy` 唯一匹配；检测到重复标识或镜像冲突时自动暂停写入。单外屏已实测，多外屏已完成匹配与路由模拟测试，欢迎更多实机反馈。 |
+| **色域切换（ICC）与 DDC `0x14`** | 按 `ColorSync` 头文件签名（`mntr` + `RGB `）严格过滤，剔除 CMYK、灰度与滤镜配置，支持一键恢复系统默认；DDC `0x14` 具体档位含义随显示器固件而异，仅在探测确认支持时显示。 |
+| **HDR 与软件色彩** | macOS 无公开 API 切换外屏 HDR 开关，当前提供实时 EDR 峰值检测与系统显示设置快捷跳转。软件色彩通过统一 Gamma 管线合成，恢复或退出时调用 `CGDisplayRestoreColorSyncSettings()` 以减少与夜览/原彩冲突。 |
+| **自定义 / 通用 HiDPI** | 两组验证型号保留精确参数；其余型号按原生像素比例（`gcd`）派生实验性配置。写入 `/Library/Displays` 需管理员授权与重启，**首次写入自动备份至 `/Library/Application Support/ScreenDial`**，可从「显示模式 → 一键恢复原始 HiDPI 配置…」还原。 |
+| **更新与签名** | 当前使用临时签名，未做 Apple 公证。应用内更新严格校验 `SHA256SUMS`、包标识、版本号与 `codesign --verify --strict --deep`。 |
+
+## 本地构建
+
+环境要求：Apple Silicon、macOS 15+、Xcode Command Line Tools（开发验证于 macOS 27、Swift 6.4）。
+
+```sh
+git clone https://github.com/vlv-squid/ScreenDial.git
+cd ScreenDial
+zsh Scripts/test.sh     # 零硬件写入多文件回归测试
+zsh Scripts/build.sh    # 多文件 swiftc 编译并临时签名 ScreenDial.app
+zsh Scripts/package.sh  # 生成 dist/ 下的 DMG、ZIP 与 SHA256SUMS
+open ScreenDial.app
+```
+
+只读硬件与 HDR 诊断（不含序列号）：
+
+```sh
+./ScreenDial.app/Contents/MacOS/ScreenDial --diagnose
+```
+
+## 项目结构
+
+```text
+Sources/
+  App/        # main.swift、ScreenDial.swift、Controls.swift
+  Hardware/   # Hardware.swift、ColorEngine.swift、MediaKeys.swift
+  Features/   # Studio.swift、Updater.swift
+Tests/        # Tests.swift（零硬件写入回归测试）
+Scripts/      # Icon.swift、build.sh、test.sh、package.sh
+docs/         # 应用图标与 README 截图
+```
+
+## 路线图
+
+- **V3.4**：核心稳定性与性能优化、DDC 指令合并、原生功能键、通用 HiDPI 派生、GitHub Releases 自动更新与 DMG 安装包
+- **V3.5**：目录重组与多文件编译、统一色彩引擎、HDR/EDR 状态检测、独立「显示器」设置页与 `MITNC-1.1` 发布包
+- **V3.6**：色域/色彩空间快捷切换（显示器 RGB ICC 筛选）、外屏 DDC `0x14` 硬件色彩预设与 RGB 增益调节、显示器自定义名称
+- **V3.7+**：菜单栏定制、中英文国际化、显示器排列/旋转/主屏切换、输入源切换与自动化规则
+
+## License
+
+**Source available under [MIT + No Capture License (MITNC-1.1)](LICENSE) (`LicenseRef-MITNC-1.1`).** This is a source-available license, not OSI open source. All text and data mining rights are reserved (including EU Directive 2019/790 Art. 4(3)), and rights are excluded for Excluded Parties as defined in Section 2 of [LICENSE](LICENSE).
+
+Copyright (c) 2026 vlv-squid. [MITNC-1.1 upstream source](https://github.com/the-shop/mitnc/blob/v1.1/LICENSE).
