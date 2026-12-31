@@ -338,6 +338,85 @@ print(
   "PASS: DDC burst coalescing (cold reads=\(coldReads), cold writes=\(coldWrites), warm reads=\(mockReads - warmStartReads), warm writes=\(mockWrites.count - warmStartWrites), final=\(warmFinal ?? -1)%), failure stop"
 )
 
+// Live menu sync helpers, optimistic external preview, SymbolCache, and language refresh
+let liveBrightBar = Level()
+liveBrightBar.minValue = 0
+liveBrightBar.maxValue = 100
+Dial.applyBrightnessValue(liveBrightBar, value: 0.64)
+precondition(Int(liveBrightBar.doubleValue.rounded()) == 64 && liveBrightBar.valueLabel.stringValue == "64%")
+
+let liveAudioBar = Level()
+let liveAudioIcon = NSImageView()
+liveAudioBar.minValue = 0
+liveAudioBar.maxValue = 100
+Dial.applyAudioState(liveAudioBar, icon: liveAudioIcon, volume: 0.42, muted: true)
+precondition(
+  Int(liveAudioBar.doubleValue.rounded()) == 0
+    && liveAudioBar.valueLabel.stringValue == (L10n.shared.resolvedIsEnglish ? "Muted" : "静音")
+    && liveAudioIcon.image != nil)
+Dial.applyAudioState(liveAudioBar, icon: liveAudioIcon, volume: 0.42, muted: false)
+precondition(Int(liveAudioBar.doubleValue.rounded()) == 42 && liveAudioBar.valueLabel.stringValue == "42%")
+precondition(Hardware.audioIconName(volumePercent: 50, muted: true) == "speaker.slash.fill")
+precondition(Hardware.audioIconName(volumePercent: 0, muted: false) == "speaker.slash.fill")
+precondition(Hardware.audioIconName(volumePercent: 30, muted: false) == "speaker.wave.1.fill")
+precondition(Hardware.audioIconName(volumePercent: 80, muted: false) == "speaker.wave.3.fill")
+
+sample.previewOptimistic(88)
+precondition(Int(bar.doubleValue.rounded()) == 88 && bar.valueLabel.stringValue == "88%" && sample.last?.0 == 42)
+if let img1 = SymbolCache.image("sun.max.fill"), let img2 = SymbolCache.image("sun.max.fill") {
+  precondition(img1 === img2)
+}
+let savedLangRaw = UserDefaults.standard.object(forKey: "appLanguage")
+let savedLang = L10n.shared.language
+L10n.shared.language = .en
+Updater.shared.refreshLanguage()
+precondition(Updater.shared.message == "Up to date or not checked yet")
+L10n.shared.language = .zh
+Updater.shared.refreshLanguage()
+precondition(Updater.shared.message == "当前已是最新或尚未检查")
+L10n.shared.language = savedLang
+if let savedLangRaw {
+  UserDefaults.standard.set(savedLangRaw, forKey: "appLanguage")
+} else {
+  UserDefaults.standard.removeObject(forKey: "appLanguage")
+}
+let metaDisplay = Hardware.onlineDisplays().first ?? 1
+let m1 = ColorEngine.shared.cachedMeta(display: metaDisplay)
+let m2 = ColorEngine.shared.cachedMeta(display: metaDisplay)
+precondition(m1 == m2)
+ColorEngine.shared.invalidateMeta(display: metaDisplay)
+let m3 = ColorEngine.shared.cachedMeta(display: metaDisplay)
+precondition(m1 == m3)
+print("PASS: live brightness/audio/mute sync, optimistic preview, SymbolCache, Updater i18n, meta cache")
+
+// Absolute raw DDC coalescing (used by hardware R/G/B gain steppers)
+var rawWrites = [Int]()
+var rawFinal: (Int, Int)?
+var rawDone = false
+let rawCoord = DDCCoordinator(
+  readOp: { _, _, _ in (50, 100) },
+  writeOp: { _, _, _, raw in
+    rawWrites.append(raw)
+    usleep(35000)
+    return (raw, 100)
+  },
+  queue: mockQueue,
+  cacheTTL: 5.0,
+  onDeliver: { block in DispatchQueue.main.async(execute: block) }
+)
+for v in 51...55 {
+  rawCoord.enqueueSetRaw(display: 997, identity: "rgb-0-0", code: 0x16, rawValue: v) { res in
+    rawFinal = res
+    rawDone = true
+  }
+}
+let rawDeadline = Date().addingTimeInterval(3.0)
+while !rawDone && Date() < rawDeadline {
+  RunLoop.current.run(mode: .default, before: Date().addingTimeInterval(0.01))
+}
+precondition(rawDone && rawWrites.count <= 2 && rawFinal?.0 == 55)
+print("PASS: raw DDC gain coalescing (writes=\(rawWrites), final=\(rawFinal?.0 ?? -1))")
+
 Task { @MainActor in
   var ticks = 0
   let beat = Timer.scheduledTimer(withTimeInterval: 0.02, repeats: true) { _ in

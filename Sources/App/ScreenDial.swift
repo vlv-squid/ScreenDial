@@ -1,4 +1,5 @@
 import AppKit
+import CoreAudio
 
 extension CGDisplayMode {
   var sizeLabel: String { "\(width) × \(height)" }
@@ -14,15 +15,143 @@ class Dial: NSObject, NSMenuDelegate, NSWindowDelegate {
   var channels = [String: MonitorChannel]()
   var catalogs = [UInt32: [CGDisplayMode]]()
   var builders = [ObjectIdentifier: () -> Void]()
-  var symbols = [String: NSImage]()
   var overrideCache = [String: (mtime: Date?, size: Int?, records: Set<Data>)]()
-  func symbol(_ name: String) -> NSImage? {
-    if let cached = symbols[name] { return cached }
-    guard let image = NSImage(systemSymbolName: name, accessibilityDescription: nil) else {
-      return nil
+  final class WeakLevel {
+    weak var slider: Level?
+    init(_ slider: Level) { self.slider = slider }
+  }
+  final class WeakAudio {
+    weak var slider: Level?
+    weak var icon: NSImageView?
+    let display: UInt32
+    var deviceID: AudioObjectID
+    init(slider: Level, icon: NSImageView?, display: UInt32, deviceID: AudioObjectID) {
+      self.slider = slider
+      self.icon = icon
+      self.display = display
+      self.deviceID = deviceID
     }
-    symbols[name] = image
-    return image
+  }
+  var liveBrightness = [UInt32: WeakLevel]()
+  var liveAudio: WeakAudio?
+  var liveSyncTimer: Timer?
+  var audioListeners = [(AudioObjectID, AudioObjectPropertyAddress, AudioObjectPropertyListenerBlock)]()
+  var trackedAudioDevice: AudioObjectID = kAudioObjectUnknown
+  func symbol(_ name: String) -> NSImage? { SymbolCache.image(name) }
+  func registerLiveBrightness(display d: UInt32, slider: Level) {
+    liveBrightness[d] = WeakLevel(slider)
+  }
+  func registerLiveAudio(slider: Level, icon: NSImageView?, display: UInt32, deviceID: AudioObjectID) {
+    liveAudio = WeakAudio(slider: slider, icon: icon, display: display, deviceID: deviceID)
+  }
+  static func applyBrightnessValue(_ slider: Level, value: Float) {
+    guard slider.cell?.isHighlighted != true else { return }
+    let pct = min(100, max(0, Int((value * 100).rounded())))
+    if Int(slider.doubleValue.rounded()) != pct {
+      slider.doubleValue = Double(pct)
+      slider.render()
+    }
+  }
+  static func applyAudioState(_ slider: Level, icon: NSImageView?, volume: Float, muted: Bool) {
+    guard slider.cell?.isHighlighted != true else { return }
+    let pct = min(100, max(0, Int((volume * 100).rounded())))
+    let targetVal = muted ? 0 : pct
+    if Int(slider.doubleValue.rounded()) != targetVal {
+      slider.doubleValue = Double(targetVal)
+    }
+    slider.valueLabel.stringValue = muted ? L10n.t("静音", "Muted") : "\(pct)%"
+    icon?.image = SymbolCache.image(Hardware.audioIconName(volumePercent: pct, muted: muted))
+  }
+  @objc func toggleSystemMute() {
+    guard let cur = defaultOutputMute() else { return }
+    let next = defaultOutputMute(!cur) ?? !cur
+    if let live = liveAudio, Studio.shared.hud {
+      let pct = next ? 0 : Int(((defaultOutputVolume() ?? 0) * 100).rounded())
+      LevelHUD.shared.display(live.display, light: false, value: pct, muted: next)
+    }
+    syncLiveControls()
+  }
+  private func addAudioListener(
+    objectID: AudioObjectID, selector: AudioObjectPropertySelector,
+    scope: AudioObjectPropertyScope, element: AudioObjectPropertyElement
+  ) {
+    var addr = AudioObjectPropertyAddress(mSelector: selector, mScope: scope, mElement: element)
+    guard AudioObjectHasProperty(objectID, &addr) else { return }
+    let block: AudioObjectPropertyListenerBlock = { [weak self] _, _ in
+      self?.syncLiveControls()
+    }
+    if AudioObjectAddPropertyListenerBlock(objectID, &addr, DispatchQueue.main, block) == 0 {
+      audioListeners.append((objectID, addr, block))
+    }
+  }
+  private func removeAudioListeners() {
+    for (objID, var addr, block) in audioListeners {
+      AudioObjectRemovePropertyListenerBlock(objID, &addr, DispatchQueue.main, block)
+    }
+    audioListeners.removeAll()
+    trackedAudioDevice = kAudioObjectUnknown
+  }
+  private func attachAudioDeviceListeners(for deviceID: AudioObjectID) {
+    guard deviceID != kAudioObjectUnknown else { return }
+    trackedAudioDevice = deviceID
+    for el in [UInt32(kAudioObjectPropertyElementMain), 1, 2] {
+      addAudioListener(
+        objectID: deviceID, selector: kAudioDevicePropertyVolumeScalar,
+        scope: kAudioDevicePropertyScopeOutput, element: el)
+    }
+    addAudioListener(
+      objectID: deviceID, selector: kAudioDevicePropertyMute,
+      scope: kAudioDevicePropertyScopeOutput, element: kAudioObjectPropertyElementMain)
+  }
+  func startLiveSync() {
+    stopLiveSync()
+    guard tracking, (!liveBrightness.isEmpty || liveAudio != nil) else { return }
+    if let audio = liveAudio {
+      addAudioListener(
+        objectID: AudioObjectID(kAudioObjectSystemObject),
+        selector: kAudioHardwarePropertyDefaultOutputDevice,
+        scope: kAudioObjectPropertyScopeGlobal,
+        element: kAudioObjectPropertyElementMain)
+      attachAudioDeviceListeners(for: audio.deviceID)
+    }
+    let timer = Timer(timeInterval: 0.12, repeats: true) { [weak self] _ in
+      self?.syncLiveControls()
+    }
+    RunLoop.main.add(timer, forMode: .eventTracking)
+    RunLoop.main.add(timer, forMode: .common)
+    liveSyncTimer = timer
+  }
+  func stopLiveSync() {
+    liveSyncTimer?.invalidate()
+    liveSyncTimer = nil
+    removeAudioListeners()
+  }
+  func syncLiveControls() {
+    for (d, ref) in liveBrightness {
+      guard let slider = ref.slider, CGDisplayIsOnline(d) != 0, let x = Hardware.light(d) else {
+        continue
+      }
+      Self.applyBrightnessValue(slider, value: x)
+    }
+    if let audio = liveAudio, let slider = audio.slider {
+      if let state = defaultOutputState() {
+        if state.id != audio.deviceID && trackedAudioDevice != kAudioObjectUnknown {
+          audio.deviceID = state.id
+          slider.toolTip = state.name + L10n.t(" · 与系统音量/静音键实时同步（点喇叭静音）", " · Synced with system volume & mute keys (click icon to mute)")
+          removeAudioListeners()
+          addAudioListener(
+            objectID: AudioObjectID(kAudioObjectSystemObject),
+            selector: kAudioHardwarePropertyDefaultOutputDevice,
+            scope: kAudioObjectPropertyScopeGlobal,
+            element: kAudioObjectPropertyElementMain)
+          attachAudioDeviceListeners(for: state.id)
+        }
+        Self.applyAudioState(slider, icon: audio.icon, volume: state.volume, muted: state.muted)
+      }
+    }
+  }
+  deinit {
+    stopLiveSync()
   }
   func overrideRecords(_ p: Profile) -> Set<Data> {
     let attrs = try? FileManager.default.attributesOfItem(atPath: p.path)
@@ -51,9 +180,13 @@ class Dial: NSObject, NSMenuDelegate, NSWindowDelegate {
     channels = channels.filter { key, _ in validPrefixes.contains { key.hasPrefix($0) } }
     DDCCoordinator.shared.prune(keeping: Set(channels.keys))
     ColorEngine.shared.pruneOffline(Set(online))
+    ColorEngine.shared.invalidateMeta()
   }
   func windowWillClose(_ notification: Notification) {
-    if let w = notification.object as? NSWindow, w === panel { panel = nil }
+    if let w = notification.object as? NSWindow, w === panel {
+      w.contentView = nil
+      panel = nil
+    }
   }
   var curves = [UInt32: Curve]()
   var contrast = [UInt32: Int]()
@@ -146,6 +279,9 @@ class Dial: NSObject, NSMenuDelegate, NSWindowDelegate {
   func menuDidClose(_ closed: NSMenu) {
     guard closed === menu else { return }
     tracking = false
+    stopLiveSync()
+    liveBrightness.removeAll()
+    liveAudio = nil
     DispatchQueue.main.async { [weak self] in
       guard let self, !self.tracking else { return }
       self.builders.removeAll()
@@ -157,10 +293,18 @@ class Dial: NSObject, NSMenuDelegate, NSWindowDelegate {
       builders.removeValue(forKey: ObjectIdentifier(menu))?()
       return
     }
+    stopLiveSync()
+    liveBrightness.removeAll()
+    liveAudio = nil
     builders.removeAll()
     menu.removeAllItems()
     let activeScreens = NSScreen.screens
     let onlineDuplicates = Hardware.onlineDuplicateKeys()
+    let hasBuiltinOnline = activeScreens.contains {
+      guard let id = $0.deviceDescription[.init("NSScreenNumber")] as? UInt32 else { return false }
+      return builtin(id)
+    }
+    var systemAudioPlaced = false
     for s in activeScreens {
       guard let d = s.deviceDescription[.init("NSScreenNumber")] as? UInt32,
         let c = CGDisplayCopyDisplayMode(d)
@@ -184,7 +328,6 @@ class Dial: NSObject, NSMenuDelegate, NSWindowDelegate {
         menu.addItem(.separator())
         continue
       }
-      let profile = Profile(d)
       let list: [CGDisplayMode]
       if let cached = catalogs[d] {
         list = cached
@@ -200,7 +343,12 @@ class Dial: NSObject, NSMenuDelegate, NSWindowDelegate {
         list = sorted.filter { seen.insert($0.label).inserted }
         if !list.isEmpty { catalogs[d] = list }
       }
-      controls(d)
+      let profile = Profile(d, modes: list)
+      let placeAudioHere =
+        !systemAudioPlaced
+        && (builtIn || (!hasBuiltinOnline && (CGDisplayIsMain(d) != 0 || s === activeScreens.first)))
+      if placeAudioHere { systemAudioPlaced = true }
+      controls(d, includeSystemAudio: placeAudioHere)
       let start = menu.items.count
       quickScale(d, c, list, profile: profile)
       if start == menu.items.count { info(menu, c.label, "rectangle") }
@@ -329,6 +477,7 @@ class Dial: NSObject, NSMenuDelegate, NSWindowDelegate {
     if #available(macOS 27.0, *) {
       showIcons(menu)
     }
+    startLiveSync()
   }
   @available(macOS 27.0, *)
   func showIcons(_ menu: NSMenu) {
@@ -433,7 +582,7 @@ struct Profile {
       vendor: vendor, product: product, x: x, y: y, low: low, high: high, step: step,
       verified: false)
   }
-  init?(_ d: UInt32) {
+  init?(_ d: UInt32, modes cachedModes: [CGDisplayMode]? = nil) {
     let v = Int(CGDisplayVendorNumber(d))
     let p = Int(CGDisplayModelNumber(d))
     if let known = Self.derive(vendor: v, product: p, pixelWidth: 0, pixelHeight: 0) {
@@ -441,9 +590,10 @@ struct Profile {
       return
     }
     let modes =
-      CGDisplayCopyAllDisplayModes(
+      cachedModes
+      ?? (CGDisplayCopyAllDisplayModes(
         d, [kCGDisplayShowDuplicateLowResolutionModes: true] as CFDictionary) as? [CGDisplayMode]
-      ?? []
+      ?? [])
     let nativeFlag = UInt32(kDisplayModeNativeFlag)
     let best =
       modes.first(where: { ($0.ioFlags & nativeFlag) != 0 && $0.pixelWidth >= 1280 })
@@ -551,7 +701,7 @@ extension Dial {
       $0.density == "HiDPI" && $0.refreshRate == c.refreshRate
         && abs(Double($0.height) / Double($0.width) - Double(c.height) / Double(c.width)) < 0.001
     }
-    if let p = Profile(d), p.verified {
+    if let p = Profile(d, modes: modes), p.verified {
       options = modes.filter {
         $0.density == "HiDPI" && $0.refreshRate == c.refreshRate && p.height($0.width) == $0.height
       }
@@ -587,7 +737,7 @@ extension Dial {
     let line = NSBox()
     line.boxType = .separator
     put(line, 24, 166, 422, 1)
-    if let p = Profile(d) {
+    if let p = Profile(d, modes: modes) {
       put(
         NSTextField(
           labelWithString: p.verified ? "生成独立 HiDPI 配置（已验证型号）" : "生成通用 HiDPI 配置（实验性）"), 24, 128, 340)
@@ -645,7 +795,7 @@ extension Dial {
   @objc func restoreProfile() { configure(true) }
   @objc func installProfile() { configure(false) }
   func configure(_ restore: Bool) {
-    guard let p = Profile(display), CGDisplayIsOnline(display) != 0 else {
+    guard let p = Profile(display, modes: catalogs[display]), CGDisplayIsOnline(display) != 0 else {
       warn("请重新选择屏幕。")
       return
     }

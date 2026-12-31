@@ -63,7 +63,7 @@ func getDDC(_ d: UInt32, _ code: UInt8, _ value: Int? = nil, delta: Int? = nil) 
     }
   }
 }
-final class Studio: NSObject, ObservableObject {
+final class Studio: NSObject, ObservableObject, NSWindowDelegate {
   static let shared = Studio()
   let prefs = UserDefaults.standard
   @Published var scenes = [SceneMap](repeating: [:], count: 3)
@@ -77,9 +77,11 @@ final class Studio: NSObject, ObservableObject {
   @Published var mediaFixedKey = ""
   @Published var mediaStatus = "未启用原生功能键"
   @Published var diagLines = [String]()
+  @Published var diagReportText = ""
   @Published var copiedDiag = false
   @Published var iccProfiles = [ColorProfileInfo]()
   @Published var aliases = [String: String]()
+  private var aliasSaveWork: DispatchWorkItem?
   @Published var step = 5
   func displayName(for key: String, fallback: String) -> String {
     guard let custom = aliases[key]?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -90,7 +92,52 @@ final class Studio: NSObject, ObservableObject {
   func setAlias(_ raw: String, for key: String) {
     let trimmed = raw.trimmingCharacters(in: .whitespacesAndNewlines)
     if trimmed.isEmpty { aliases.removeValue(forKey: key) } else { aliases[key] = trimmed }
+    aliasSaveWork?.cancel()
+    let work = DispatchWorkItem { [weak self] in
+      guard let self else { return }
+      self.prefs.set(self.aliases, forKey: "displayAliases")
+      self.aliasSaveWork = nil
+    }
+    aliasSaveWork = work
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.35, execute: work)
+  }
+  func flushAliasSave() {
+    guard let work = aliasSaveWork else { return }
+    work.cancel()
+    aliasSaveWork = nil
     prefs.set(aliases, forKey: "displayAliases")
+  }
+  func refreshDiagnostics() {
+    diagLines = Hardware.diagnoseLines()
+    copiedDiag = false
+    let backupCount = screens().compactMap { Profile($0, modes: dial.catalogs[$0]) }.filter(\.hasBackup).count
+    let axStatus = MediaKeyMonitor.hasPermission() ? L10n.t("已授权", "Granted") : L10n.t("未授权", "Not Granted")
+    let sysLine = "macOS " + ProcessInfo.processInfo.operatingSystemVersionString
+    let hdrProbe = ColorEngine.hdrSymbolProbe()
+    let hdrSummaries = Hardware.onlineDisplays().map {
+      (builtin($0) ? L10n.t("内屏: ", "Built-in: ") : L10n.t("外屏: ", "External: "))
+        + HDRStatus.inspect(display: $0).summary
+    }
+    diagReportText =
+      ([
+        "ScreenDial \(UpdaterCore.currentVersion())",
+        sysLine,
+        L10n.t("辅助功能权限: ", "Accessibility: ") + axStatus,
+        L10n.t("已备份 HiDPI 配置的在线屏幕: ", "Backed-up HiDPI online displays: ") + "\(backupCount)",
+      ] + diagLines + hdrSummaries + [hdrProbe])
+      .joined(separator: "\n")
+  }
+  func refreshLanguageText() {
+    MediaKeyMonitor.shared.refreshStatusText()
+    Updater.shared.refreshLanguage()
+    binding = keys
+      ? L10n.t("已注册 \(hotkeys.count) / 8 组快捷键", "Registered \(hotkeys.count) / 8 shortcuts")
+      : L10n.t("已关闭全局快捷键", "Global shortcuts disabled")
+    if status == "准备就绪" || status == "Ready" {
+      status = L10n.t("准备就绪", "Ready")
+    }
+    ColorEngine.shared.invalidateMeta()
+    if page == 5 { refreshDiagnostics() }
   }
   @Published var target = 0
   @Published var selected = 0
@@ -137,6 +184,20 @@ final class Studio: NSObject, ObservableObject {
     prefs.set(target, forKey: "target")
     prefs.set(selected, forKey: "selected")
   }
+  func windowWillClose(_ notification: Notification) {
+    guard let w = notification.object as? NSWindow, w === window else { return }
+    flushAliasSave()
+    stopRecording()
+    w.contentViewController = nil
+    window = nil
+    iccProfiles = []
+    diagLines = []
+    diagReportText = ""
+  }
+  func windowDidResignKey(_ notification: Notification) {
+    guard let w = notification.object as? NSWindow, w === window else { return }
+    stopRecording()
+  }
   func start() {
     prefs.register(defaults: [
       "wake": true, "reconnect": true, "keys": true, "mediaKeys": false, "mediaMode": 0, "step": 5,
@@ -149,18 +210,9 @@ final class Studio: NSObject, ObservableObject {
     }
     observers.append(
       NotificationCenter.default.addObserver(
-        forName: NSWindow.willCloseNotification, object: nil, queue: .main
-      ) { [weak self] n in
-        if let self, let w = n.object as? NSWindow, w === self.window {
-          self.stopRecording()
-          self.window = nil
-        }
-      })
-    observers.append(
-      NotificationCenter.default.addObserver(
-        forName: NSWindow.didResignKeyNotification, object: nil, queue: .main
-      ) { [weak self] n in
-        if let self, let w = n.object as? NSWindow, w === self.window { self.stopRecording() }
+        forName: NSApplication.willTerminateNotification, object: nil, queue: .main
+      ) { [weak self] _ in
+        self?.flushAliasSave()
       })
     wake = prefs.bool(forKey: "wake")
     reconnect = prefs.bool(forKey: "reconnect")
@@ -279,12 +331,34 @@ final class Studio: NSObject, ObservableObject {
     let delta = (i == 0 || i == 3) ? step : -step
     if builtin(d) {
       var actual: Int?
-      if let x = light ? Hardware.light(d) : speaker() {
-        let v = max(0, min(1, x + Float(delta) / 100))
-        if (light ? Hardware.light(d, v) : speaker(v)) != nil { actual = Int((v * 100).rounded()) }
+      var mutedNow = false
+      if light {
+        if let x = Hardware.light(d) {
+          let v = max(0, min(1, x + Float(delta) / 100))
+          if Hardware.light(d, v) != nil { actual = Int((v * 100).rounded()) }
+        }
+      } else {
+        if delta > 0 && (defaultOutputMute() ?? false) { _ = defaultOutputMute(false) }
+        if let x = defaultOutputVolume() {
+          let v = max(0, min(1, x + Float(delta) / 100))
+          if let out = defaultOutputVolume(v) {
+            actual = Int((out * 100).rounded())
+            mutedNow = defaultOutputMute() ?? false
+          }
+        } else if let x = speaker() {
+          let v = max(0, min(1, x + Float(delta) / 100))
+          if speaker(v) != nil { actual = Int((v * 100).rounded()) }
+        }
       }
-      if hud, let actual { LevelHUD.shared.display(d, light: light, value: actual) }
-      status = "内建" + (light ? "亮度" : "音量") + (actual.map { " · \($0)%" } ?? "调整失败")
+      if hud, let actual {
+        LevelHUD.shared.display(d, light: light, value: mutedNow ? 0 : actual, muted: mutedNow)
+      }
+      status =
+        mutedNow
+        ? L10n.t("系统音量 · 已静音", "System Audio · Muted")
+        : (L10n.t("内建", "Built-in ") + (light ? L10n.t("亮度", "Brightness") : L10n.t("音量", "Volume"))
+          + (actual.map { " · \($0)%" } ?? L10n.t("调整失败", " failed")))
+      dial.syncLiveControls()
       return
     }
     let identity = screenKey(d)
@@ -297,6 +371,7 @@ final class Studio: NSObject, ObservableObject {
       display: d, identity: identity, code: code, delta: delta,
       onOptimistic: { [weak self] pct in
         guard let self else { return }
+        dial.channels[DDCCoordinator.key(d, identity, code)]?.previewOptimistic(pct)
         if self.hud { LevelHUD.shared.display(d, light: light, value: pct) }
         self.status = "外接" + (light ? "亮度" : "音量") + " · \(pct)%"
       },
@@ -306,15 +381,25 @@ final class Studio: NSObject, ObservableObject {
           if self.hud { LevelHUD.shared.display(d, light: light, value: actual) }
           self.status =
             L10n.t("外接", "External ") + (light ? L10n.t("亮度", "Brightness") : L10n.t("音量", "Volume")) + " · \(actual)%"
-        } else if !light, let cur = defaultOutputVolume(),
-          let next = defaultOutputVolume(max(0, min(1, cur + Float(delta) / 100)))
-        {
-          let pct = Int((next * 100).rounded())
-          if self.hud { LevelHUD.shared.display(d, light: false, value: pct) }
-          self.status = L10n.t("系统音量 · \(pct)%", "System Audio · \(pct)%")
+        } else if !light {
+          if delta > 0 && (defaultOutputMute() ?? false) { _ = defaultOutputMute(false) }
+          if let cur = defaultOutputVolume(),
+            let next = defaultOutputVolume(max(0, min(1, cur + Float(delta) / 100)))
+          {
+            let pct = Int((next * 100).rounded())
+            let mutedNow = defaultOutputMute() ?? false
+            if self.hud {
+              LevelHUD.shared.display(d, light: false, value: mutedNow ? 0 : pct, muted: mutedNow)
+            }
+            self.status = mutedNow
+              ? L10n.t("系统音量 · 已静音", "System Audio · Muted")
+              : L10n.t("系统音量 · \(pct)%", "System Audio · \(pct)%")
+            dial.syncLiveControls()
+          } else {
+            self.status = L10n.t("外接音量调整失败", "External volume failed")
+          }
         } else {
-          self.status =
-            L10n.t("外接", "External ") + (light ? L10n.t("亮度调整失败", "brightness failed") : L10n.t("音量调整失败", "volume failed"))
+          self.status = L10n.t("外接亮度调整失败", "External brightness failed")
         }
       }
     )
@@ -450,6 +535,7 @@ final class Studio: NSObject, ObservableObject {
         styleMask: [.titled, .closable, .miniaturizable, .fullSizeContentView],
         backing: .buffered, defer: false)
       w.contentViewController = NSHostingController(rootView: Preferences(model: self))
+      w.delegate = self
       w.setContentSize(NSSize(width: 820, height: 620))
       w.titlebarAppearsTransparent = true
       w.titleVisibility = .hidden
@@ -459,6 +545,11 @@ final class Studio: NSObject, ObservableObject {
       w.title = L10n.t("ScreenDial 设置", "ScreenDial Settings")
       w.center()
       window = w
+      if page == 1 && iccProfiles.isEmpty {
+        iccProfiles = ColorEngine.installedProfiles(displayOnly: true)
+        ColorEngine.shared.invalidateMeta()
+      }
+      if page == 5 { refreshDiagnostics() }
     }
     NSApp.activate(ignoringOtherApps: true)
     window?.makeKeyAndOrderFront(nil)
@@ -517,12 +608,14 @@ struct Preferences: View {
           ForEach(0..<6, id: \.self) { i in
             Button {
               model.page = i
-              if i == 1 && model.iccProfiles.isEmpty {
-                model.iccProfiles = ColorEngine.installedProfiles(displayOnly: true)
+              if i == 1 {
+                if model.iccProfiles.isEmpty {
+                  model.iccProfiles = ColorEngine.installedProfiles(displayOnly: true)
+                }
+                ColorEngine.shared.invalidateMeta()
               }
               if i == 5 {
-                model.diagLines = Hardware.diagnoseLines()
-                model.copiedDiag = false
+                model.refreshDiagnostics()
               }
             } label: {
               HStack(spacing: 10) {
@@ -558,10 +651,7 @@ struct Preferences: View {
           Spacer(minLength: 0)
           Button {
             L10n.toggle()
-            MediaKeyMonitor.shared.refreshStatusText()
-            model.binding = model.keys
-              ? L10n.t("已注册 \(model.hotkeys.count) / 8 组快捷键", "Registered \(model.hotkeys.count) / 8 shortcuts")
-              : L10n.t("已关闭全局快捷键", "Global shortcuts disabled")
+            model.refreshLanguageText()
           } label: {
             Text(l10n.resolvedIsEnglish ? "中" : "EN")
               .font(.system(size: 11, weight: .semibold))
@@ -684,11 +774,12 @@ struct Preferences: View {
           let key = entry.2
           let displayTitle = model.displayName(for: key, fallback: fallback)
           let st = color.state(for: d)
-          let hdr = HDRStatus.inspect(display: d)
-          let modeLabel = CGDisplayCopyDisplayMode(d)?.label ?? L10n.t("未知模式", "Unknown")
-          let currentURL = ColorEngine.currentProfileURL(display: d)?.standardizedFileURL
+          let meta = color.cachedMeta(display: d)
+          let hdr = meta.hdr
+          let modeLabel = meta.modeLabel
+          let currentURL = meta.currentURL
           let currentICC = currentURL?.path ?? ""
-          let activeGamut = ColorEngine.activeProfileName(display: d)
+          let activeGamut = meta.activeName
           let quickGamuts = Array(model.iccProfiles.prefix(5))
           GroupBox {
             VStack(alignment: .leading, spacing: 8) {
@@ -1018,24 +1109,7 @@ struct Preferences: View {
   }
 
   private var aboutPage: some View {
-    let backupCount = screens().compactMap(Profile.init).filter(\.hasBackup).count
-    let axStatus = MediaKeyMonitor.hasPermission() ? L10n.t("已授权", "Granted") : L10n.t("未授权", "Not Granted")
-    let sysLine = "macOS " + ProcessInfo.processInfo.operatingSystemVersionString
-    let hdrProbe = ColorEngine.hdrSymbolProbe()
-    let hdrSummaries = Hardware.onlineDisplays().map {
-      (builtin($0) ? L10n.t("内屏: ", "Built-in: ") : L10n.t("外屏: ", "External: "))
-        + HDRStatus.inspect(display: $0).summary
-    }
-    let reportText =
-      ([
-        "ScreenDial \(UpdaterCore.currentVersion())",
-        sysLine,
-        L10n.t("辅助功能权限: ", "Accessibility: ") + axStatus,
-        L10n.t("已备份 HiDPI 配置的在线屏幕: ", "Backed-up HiDPI online displays: ") + "\(backupCount)",
-      ]
-        + (model.diagLines.isEmpty ? Hardware.diagnoseLines() : model.diagLines)
-        + hdrSummaries + [hdrProbe])
-      .joined(separator: "\n")
+    let reportText = model.diagReportText
     return VStack(alignment: .leading, spacing: 12) {
       GroupBox {
         HStack(spacing: 14) {
@@ -1067,10 +1141,7 @@ struct Preferences: View {
         }
         .pickerStyle(.segmented)
         .onChange(of: l10n.language) {
-          MediaKeyMonitor.shared.refreshStatusText()
-          model.binding = model.keys
-            ? L10n.t("已注册 \(model.hotkeys.count) / 8 组快捷键", "Registered \(model.hotkeys.count) / 8 shortcuts")
-            : L10n.t("已关闭全局快捷键", "Global shortcuts disabled")
+          model.refreshLanguageText()
         }
         .padding(8)
       }
@@ -1083,8 +1154,7 @@ struct Preferences: View {
             }
             Spacer()
             Button(L10n.t("刷新", "Refresh")) {
-              model.diagLines = Hardware.diagnoseLines()
-              model.copiedDiag = false
+              model.refreshDiagnostics()
             }.controlSize(.small)
             Button(model.copiedDiag ? L10n.t("已复制", "Copied") : L10n.t("复制信息", "Copy")) {
               NSPasteboard.general.clearContents()

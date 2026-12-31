@@ -145,22 +145,19 @@ final class LevelHUD: NSPanel {
     rail.addSubview(fill)
     for v in [icon, label, percent, rail] as [NSView] { glass.addSubview(v) }
   }
-  func display(_ d: UInt32, light: Bool, value: Int) {
+  func display(_ d: UInt32, light: Bool, value: Int, muted: Bool = false) {
     guard
       let screen = NSScreen.screens.first(where: {
         ($0.deviceDescription[.init("NSScreenNumber")] as? UInt32) == d
       })
     else { return }
-    let x = min(100, max(0, value))
+    let x = muted ? 0 : min(100, max(0, value))
     label.stringValue =
       (builtin(d) ? L10n.t("内建显示屏", "Built-in Display") : L10n.t("外接显示器", "External Display"))
       + (light ? L10n.t(" · 亮度", " · Brightness") : L10n.t(" · 音量", " · Volume"))
-    percent.stringValue = "\(x)%"
-    icon.image = NSImage(
-      systemSymbolName: light
-        ? "sun.max.fill"
-        : x == 0 ? "speaker.slash.fill" : x < 50 ? "speaker.wave.1.fill" : "speaker.wave.3.fill",
-      accessibilityDescription: label.stringValue)
+    percent.stringValue = muted ? L10n.t("静音", "Muted") : "\(x)%"
+    icon.image = SymbolCache.image(
+      light ? "sun.max.fill" : Hardware.audioIconName(volumePercent: x, muted: muted))
     rail.effectiveAppearance.performAsCurrentDrawingAppearance {
       rail.layer?.backgroundColor = NSColor.labelColor.withAlphaComponent(0.18).cgColor
       fill.layer?.backgroundColor = NSColor.labelColor.cgColor

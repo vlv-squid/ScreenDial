@@ -2,6 +2,22 @@ import AppKit
 import CoreAudio
 import IOKit
 
+enum SymbolCache {
+  // Main-thread UI cache for SF Symbols (bounded to keep resident memory minimal).
+  private static var store = [String: NSImage]()
+  private static let maxEntries = 64
+  static func image(_ name: String) -> NSImage? {
+    if let cached = store[name] { return cached }
+    guard let img = NSImage(systemSymbolName: name, accessibilityDescription: nil) else {
+      return nil
+    }
+    if store.count >= maxEntries { store.removeAll(keepingCapacity: true) }
+    store[name] = img
+    return img
+  }
+  static func count() -> Int { store.count }
+}
+
 enum Hardware {
   typealias Create = @convention(c) (CFAllocator?, io_service_t) -> Unmanaged<CFTypeRef>?
   typealias Transfer =
@@ -49,6 +65,10 @@ enum Hardware {
     var counts = [String: Int]()
     for d in list { counts[screenKey(d), default: 0] += 1 }
     return Set(counts.compactMap { $0.value > 1 ? $0.key : nil })
+  }
+  static func audioIconName(volumePercent: Int, muted: Bool) -> String {
+    if muted || volumePercent <= 0 { return "speaker.slash.fill" }
+    return volumePercent < 50 ? "speaker.wave.1.fill" : "speaker.wave.3.fill"
   }
   static func percent(from value: Int, max maximum: Int) -> Int {
     guard maximum > 0 else { return 0 }
@@ -272,6 +292,29 @@ func defaultOutputDiagnose() -> String {
   let settable = defaultOutputVolume() != nil
   return String(format: "transport=0x%08X volSettable=%@", t, settable ? "yes" : "no")
 }
+func defaultOutputName(_ id: AudioObjectID? = nil) -> String {
+  guard let devID = id ?? defaultOutputDeviceID() else {
+    return L10n.t("系统音频", "System Audio")
+  }
+  var nameCF: Unmanaged<CFString>?
+  var size = UInt32(MemoryLayout<Unmanaged<CFString>?>.size)
+  var addr = AudioObjectPropertyAddress(
+    mSelector: kAudioObjectPropertyName,
+    mScope: kAudioObjectPropertyScopeGlobal,
+    mElement: kAudioObjectPropertyElementMain
+  )
+  if AudioObjectGetPropertyData(devID, &addr, 0, nil, &size, &nameCF) == 0,
+    let name = nameCF?.takeRetainedValue() as String?, !name.isEmpty
+  {
+    return name
+  }
+  return L10n.t("系统音频", "System Audio")
+}
+func defaultOutputState() -> (id: AudioObjectID, name: String, volume: Float, muted: Bool)? {
+  guard let id = defaultOutputDeviceID(), let volume = defaultOutputVolume() else { return nil }
+  let muted = defaultOutputMute() ?? false
+  return (id, defaultOutputName(id), volume, muted)
+}
 func defaultOutputVolume(_ set: Float? = nil) -> Float? {
   guard let id = defaultOutputDeviceID() else { return nil }
   let size = UInt32(MemoryLayout<Float>.size)
@@ -369,6 +412,7 @@ struct Curve {
 }
 final class Level: NSSlider {
   let valueLabel = NSTextField(labelWithString: "")
+  weak var iconView: NSImageView?
   var commit: ((Int) -> Void)?
   var percent = true
   func render() {
@@ -392,12 +436,13 @@ extension Dial {
   ) -> Level {
     let container = NSView(frame: NSRect(x: 0, y: 0, width: 330, height: 34))
     let symbol = NSImageView(frame: NSRect(x: 13, y: 8, width: 18, height: 18))
-    symbol.image = NSImage(systemSymbolName: icon, accessibilityDescription: title)
+    symbol.image = SymbolCache.image(icon)
     symbol.contentTintColor = .secondaryLabelColor
     let tag = NSTextField(labelWithString: title)
     tag.font = .systemFont(ofSize: 12)
     tag.frame = NSRect(x: 36, y: 7, width: 81, height: 20)
     let b = Level(frame: NSRect(x: 117, y: 5, width: 148, height: 24))
+    b.iconView = symbol
     b.minValue = min
     b.maxValue = max
     b.doubleValue = current
@@ -504,17 +549,72 @@ extension Dial {
     guard let d = sender.representedObject as? UInt32 else { return }
     _ = ColorEngine.shared.reset(d)
   }
-  func controls(_ d: UInt32) {
+  private func addSystemAudioSlider(display d: UInt32) {
+    guard let state = defaultOutputState() else {
+      if let v = speaker() {
+        let b = level(L10n.t("内置扬声器", "Speaker"), "speaker.wave.2.fill", Double(v) * 100)
+        b.toolTip = L10n.t("只调整 Mac 内置扬声器。", "Built-in speakers only.")
+        b.commit = { [weak b] val in
+          if speaker(Float(val) / 100) == nil {
+            b?.valueLabel.stringValue = L10n.t("失败", "Fail")
+          } else {
+            b?.iconView?.image = SymbolCache.image(
+              Hardware.audioIconName(volumePercent: val, muted: false))
+            if Studio.shared.hud { LevelHUD.shared.display(d, light: false, value: val) }
+          }
+        }
+      }
+      return
+    }
+    let pct = Int((state.volume * 100).rounded())
+    let iconName = Hardware.audioIconName(volumePercent: pct, muted: state.muted)
+    let b = level(
+      L10n.t("系统音量", "Volume"), iconName, state.muted ? 0 : Double(state.volume) * 100)
+    if state.muted { b.valueLabel.stringValue = L10n.t("静音", "Muted") }
+    b.toolTip = state.name + L10n.t(" · 与系统音量/静音键实时同步（点喇叭静音）", " · Synced with system volume & mute keys (click icon to mute)")
+    if let iconView = b.iconView, let rowView = iconView.superview {
+      let muteBtn = NSButton(frame: NSRect(x: 10, y: 5, width: 24, height: 24))
+      muteBtn.title = ""
+      muteBtn.isBordered = false
+      muteBtn.isTransparent = true
+      muteBtn.target = self
+      muteBtn.action = #selector(toggleSystemMute)
+      muteBtn.toolTip = L10n.t("点击切换静音", "Click to toggle mute")
+      rowView.addSubview(muteBtn)
+    }
+    b.commit = { [weak self, weak b] v in
+      let mutedNow = defaultOutputMute() ?? false
+      if v > 0 && mutedNow { _ = defaultOutputMute(false) }
+      guard let actual = defaultOutputVolume(Float(v) / 100) else {
+        b?.valueLabel.stringValue = L10n.t("失败", "Fail")
+        return
+      }
+      let actualPct = Int((actual * 100).rounded())
+      let mutedAfter = defaultOutputMute() ?? false
+      if let b {
+        Self.applyAudioState(b, icon: b.iconView, volume: actual, muted: mutedAfter)
+      }
+      if Studio.shared.hud {
+        LevelHUD.shared.display(d, light: false, value: mutedAfter ? 0 : actualPct, muted: mutedAfter)
+      }
+      self?.syncLiveControls()
+    }
+    registerLiveAudio(slider: b, icon: b.iconView, display: d, deviceID: state.id)
+  }
+  func controls(_ d: UInt32, includeSystemAudio: Bool = true) {
     if CGDisplayIsBuiltin(d) != 0 {
       if let x = Hardware.light(d) {
         let b = level(L10n.t("亮度", "Brightness"), "sun.max.fill", Double(x) * 100)
-        b.commit = { [weak b] v in
+        b.toolTip = L10n.t("与系统亮度键实时同步", "Synced with system brightness keys")
+        b.commit = { [weak self, weak b] v in
           if Hardware.light(d, Float(v) / 100) == nil {
             b?.valueLabel.stringValue = L10n.t("失败", "Fail")
-          } else if Studio.shared.hud {
-            LevelHUD.shared.display(d, light: true, value: v)
+          } else {
+            if Studio.shared.hud { LevelHUD.shared.display(d, light: true, value: v) }
+            self?.syncLiveControls()
           }
         }
+        registerLiveBrightness(display: d, slider: b)
       }
       if ColorEngine.shared.state(for: d).contrast != 100 || CGDisplayGammaTableCapacity(d) > 1 {
         let b = level(
@@ -525,19 +625,10 @@ extension Dial {
           if !ColorEngine.shared.setContrast(d, v) { b?.valueLabel.stringValue = L10n.t("失败", "Fail") }
         }
       }
-      if let v = speaker() {
-        let b = level(L10n.t("内置扬声器", "Speaker"), "speaker.wave.2.fill", Double(v) * 100)
-        b.toolTip = L10n.t("只调整 Mac 内置扬声器，不改变耳机音量或输出设备。", "Built-in speakers only.")
-        b.commit = { [weak b] v in
-          if speaker(Float(v) / 100) == nil {
-            b?.valueLabel.stringValue = L10n.t("失败", "Fail")
-          } else if Studio.shared.hud {
-            LevelHUD.shared.display(d, light: false, value: v)
-          }
-        }
-      }
+      if includeSystemAudio { addSystemAudioSlider(display: d) }
     } else if Hardware.onlineDuplicateKeys().contains(screenKey(d)) {
       info(menu, L10n.t("设备标识重复 · 暂停硬件控制", "Duplicate ID · DDC paused"), "exclamationmark.triangle")
+      if includeSystemAudio { addSystemAudioSlider(display: d) }
     } else {
       for (code, title, icon) in [
         (16, L10n.t("亮度", "Brightness"), "sun.max.fill"),
@@ -547,6 +638,7 @@ extension Dial {
         let b = level(title, icon, 0)
         channel(d, UInt8(code)).attach(b)
       }
+      if includeSystemAudio { addSystemAudioSlider(display: d) }
     }
     colorSubmenu(d)
   }
@@ -575,6 +667,7 @@ final class DDCCoordinator {
     var inFlight = false
     var inFlightPercent: Int?
     var pendingPercent: Int?
+    var pendingRaw: Int?
     var pendingDelta = 0
     var generation = 0
   }
@@ -639,6 +732,7 @@ final class DDCCoordinator {
     let k = Self.key(d, identity, code)
     var slot = slots[k] ?? Slot()
     slot.generation += 1
+    slot.pendingRaw = nil
     if let base = slot.pendingPercent ?? slot.inFlightPercent {
       slot.pendingPercent = min(100, max(0, base + delta))
       slot.pendingDelta = 0
@@ -657,21 +751,51 @@ final class DDCCoordinator {
     slots[k] = slot
     if !wasInFlight { drain(k, display: d, identity: identity, code: code, onComplete: onComplete) }
   }
+  func enqueueSetRaw(
+    display d: UInt32, identity: String, code: UInt8, rawValue: Int,
+    onComplete: @escaping ((Int, Int)?) -> Void
+  ) {
+    let k = Self.key(d, identity, code)
+    var slot = slots[k] ?? Slot()
+    slot.generation += 1
+    slot.pendingRaw = max(0, rawValue)
+    slot.pendingPercent = nil
+    slot.pendingDelta = 0
+    let wasInFlight = slot.inFlight
+    slot.inFlight = true
+    slots[k] = slot
+    if !wasInFlight {
+      drain(k, display: d, identity: identity, code: code, onComplete: { _ in }, onRawComplete: onComplete)
+    }
+  }
   private func drain(
     _ k: String, display d: UInt32, identity: String, code: UInt8,
-    onComplete: @escaping (Int?) -> Void
+    onComplete: @escaping (Int?) -> Void,
+    onRawComplete: (((Int, Int)?) -> Void)? = nil
   ) {
     guard var slot = slots[k] else { return }
+    let rawToWrite = slot.pendingRaw
     let targetPercent = slot.pendingPercent
     let deltaToApply = slot.pendingDelta
     let cachedFresh = slot.cached.flatMap {
       Date().timeIntervalSince($0.stamp) <= cacheTTL ? $0 : nil
     }
     slot.inFlightPercent = targetPercent
+    slot.pendingRaw = nil
     slot.pendingPercent = nil
     slot.pendingDelta = 0
     slots[k] = slot
     queue.async { [self] in
+      if let rawToWrite {
+        if settleUs > 0 { usleep(settleUs) }
+        let outcome = writeOp(d, identity, code, rawToWrite)
+        onDeliver { [self] in
+          finishDrain(
+            k, display: d, identity: identity, code: code, result: outcome,
+            onComplete: onComplete, onRawComplete: onRawComplete)
+        }
+        return
+      }
       let base: (Int, Int)?
       if let cachedFresh {
         base = (cachedFresh.value, cachedFresh.max)
@@ -679,7 +803,11 @@ final class DDCCoordinator {
         base = readOp(d, identity, code)
       }
       guard let (cur, maxVal) = base, maxVal > 0 else {
-        onDeliver { [self] in finishDrain(k, display: d, identity: identity, code: code, result: nil, onComplete: onComplete) }
+        onDeliver { [self] in
+          finishDrain(
+            k, display: d, identity: identity, code: code, result: nil,
+            onComplete: onComplete, onRawComplete: onRawComplete)
+        }
         return
       }
       let curPct = Hardware.percent(from: cur, max: maxVal)
@@ -692,12 +820,17 @@ final class DDCCoordinator {
         if settleUs > 0 { usleep(settleUs) }
         outcome = writeOp(d, identity, code, desiredRaw)
       }
-      onDeliver { [self] in finishDrain(k, display: d, identity: identity, code: code, result: outcome, onComplete: onComplete) }
+      onDeliver { [self] in
+        finishDrain(
+          k, display: d, identity: identity, code: code, result: outcome,
+          onComplete: onComplete, onRawComplete: onRawComplete)
+      }
     }
   }
   private func finishDrain(
     _ k: String, display d: UInt32, identity: String, code: UInt8, result: (Int, Int)?,
-    onComplete: @escaping (Int?) -> Void
+    onComplete: @escaping (Int?) -> Void,
+    onRawComplete: (((Int, Int)?) -> Void)? = nil
   ) {
     guard var slot = slots[k] else { return }
     if let (x, m) = result {
@@ -707,24 +840,29 @@ final class DDCCoordinator {
     } else {
       slots[k] = slot
     }
-    if slot.pendingPercent != nil || slot.pendingDelta != 0 {
+    if slot.pendingRaw != nil || slot.pendingPercent != nil || slot.pendingDelta != 0 {
       if result == nil {
         // Clear pending work on hardware failure to avoid retry storms.
         slot.inFlightPercent = nil
+        slot.pendingRaw = nil
         slot.pendingPercent = nil
         slot.pendingDelta = 0
         slot.inFlight = false
         slots[k] = slot
         onComplete(nil)
+        onRawComplete?(nil)
         return
       }
-      drain(k, display: d, identity: identity, code: code, onComplete: onComplete)
+      drain(
+        k, display: d, identity: identity, code: code, onComplete: onComplete,
+        onRawComplete: onRawComplete)
       return
     }
     slot.inFlightPercent = nil
     slot.inFlight = false
     slots[k] = slot
     onComplete(result.map { Hardware.percent(from: $0.0, max: $0.1) })
+    onRawComplete?(result)
   }
 }
 // One channel per physical display and VCP code. Menu views can disappear
@@ -750,6 +888,14 @@ final class MonitorChannel {
     stamp = Date()
     failures = 0
     present()
+  }
+  func previewOptimistic(_ percent: Int) {
+    guard let b = slider, b.cell?.isHighlighted != true, let (_, m) = last, m > 0 else { return }
+    let raw = Hardware.rawValue(fromPercent: percent, max: m)
+    b.isHidden = false
+    b.isEnabled = true
+    b.doubleValue = Double(raw)
+    b.render()
   }
   func attach(_ b: Level) {
     slider = b

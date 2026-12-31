@@ -91,11 +91,32 @@ struct DDCColorCapabilities: Equatable {
 
 final class ColorEngine: ObservableObject {
   static let shared = ColorEngine()
+  struct DisplayMeta: Equatable {
+    let activeName: String
+    let currentURL: URL?
+    let modeLabel: String
+    let hdr: HDRStatus
+  }
   @Published private(set) var states = [UInt32: ColorState]()
   @Published private(set) var ddcColorCaps = [UInt32: DDCColorCapabilities]()
   @Published private(set) var profileRevision = 0
   private var baselines = [UInt32: Curve]()
+  private var metaCache = [UInt32: DisplayMeta]()
   var hasActiveAdjustments: Bool { !baselines.isEmpty }
+  func cachedMeta(display d: UInt32) -> DisplayMeta {
+    if let cached = metaCache[d] { return cached }
+    let meta = DisplayMeta(
+      activeName: Self.activeProfileName(display: d),
+      currentURL: Self.currentProfileURL(display: d)?.standardizedFileURL,
+      modeLabel: CGDisplayCopyDisplayMode(d)?.label ?? L10n.t("未知模式", "Unknown"),
+      hdr: HDRStatus.inspect(display: d)
+    )
+    metaCache[d] = meta
+    return meta
+  }
+  func invalidateMeta(display d: UInt32? = nil) {
+    if let d { metaCache.removeValue(forKey: d) } else { metaCache.removeAll() }
+  }
   // MCCS 0x14 (Select Color Preset) standard code labels
   static func ddcColorPresetLabel(_ code: Int) -> String {
     switch code {
@@ -260,6 +281,7 @@ final class ColorEngine: ObservableObject {
     baselines = baselines.filter { online.contains($0.key) }
     states = states.filter { online.contains($0.key) }
     ddcColorCaps = ddcColorCaps.filter { online.contains($0.key) }
+    metaCache = metaCache.filter { online.contains($0.key) }
   }
 
   // Cached once per launch (avoids repeated dlopen on SwiftUI redraws).
@@ -331,25 +353,31 @@ final class ColorEngine: ObservableObject {
       return
     }
     let identity = screenKey(d)
-    Dial.bus.async { [weak self] in
-      guard CGDisplayIsOnline(d) != 0, screenKey(d) == identity, let s = Hardware.service(d),
-        Hardware.ddc(s, vcp, value) != nil
-      else {
-        DispatchQueue.main.async { onDone?(false) }
-        return
-      }
-      usleep(140000)
-      let verified = Hardware.ddc(s, vcp)
-      DispatchQueue.main.async {
-        if let verified {
-          var caps = self?.ddcColorCaps[d] ?? DDCColorCapabilities()
-          if vcp == 0x16 { caps.redGain = verified }
-          if vcp == 0x18 { caps.greenGain = verified }
-          if vcp == 0x1A { caps.blueGain = verified }
-          self?.ddcColorCaps[d] = caps
-        }
-        onDone?(verified != nil)
-      }
+    let previous: (Int, Int)?
+    switch vcp {
+    case 0x16: previous = ddcColorCaps[d]?.redGain
+    case 0x18: previous = ddcColorCaps[d]?.greenGain
+    case 0x1A: previous = ddcColorCaps[d]?.blueGain
+    default: previous = nil
+    }
+    let knownMax = previous?.1 ?? 100
+    let clamped = min(knownMax, max(0, value))
+    // Optimistically reflect target so rapid stepper clicks advance sequentially while DDC coalesces writes.
+    var optCaps = ddcColorCaps[d] ?? DDCColorCapabilities()
+    if vcp == 0x16 { optCaps.redGain = (clamped, knownMax) }
+    if vcp == 0x18 { optCaps.greenGain = (clamped, knownMax) }
+    if vcp == 0x1A { optCaps.blueGain = (clamped, knownMax) }
+    ddcColorCaps[d] = optCaps
+    // Route hardware RGB gain writes through DDCCoordinator so rapid stepper clicks coalesce.
+    DDCCoordinator.shared.enqueueSetRaw(display: d, identity: identity, code: vcp, rawValue: clamped) {
+      [weak self] verified in
+      var caps = self?.ddcColorCaps[d] ?? DDCColorCapabilities()
+      let resolved = verified ?? previous
+      if vcp == 0x16 { caps.redGain = resolved }
+      if vcp == 0x18 { caps.greenGain = resolved }
+      if vcp == 0x1A { caps.blueGain = resolved }
+      self?.ddcColorCaps[d] = caps
+      onDone?(verified != nil)
     }
   }
 
@@ -448,7 +476,10 @@ final class ColorEngine: ObservableObject {
     let ok = ColorSyncDeviceSetCustomProfiles(
       kColorSyncDisplayDeviceClass.takeUnretainedValue(), uuid, dict)
     if ok {
-      DispatchQueue.main.async { shared.profileRevision += 1 }
+      DispatchQueue.main.async {
+        shared.invalidateMeta(display: d)
+        shared.profileRevision += 1
+      }
     }
     return ok
   }

@@ -103,9 +103,24 @@ final class Updater: NSObject, ObservableObject, URLSessionDownloadDelegate {
     case failed
   }
   @Published var phase: Phase = .idle
-  @Published var message = "当前已是最新或尚未检查"
+  @Published var message = L10n.t("当前已是最新或尚未检查", "Up to date or not checked yet")
   @Published var latest: ReleaseInfo?
   @Published var progress: Double = 0
+  func refreshLanguage() {
+    switch phase {
+    case .idle:
+      message = L10n.t("当前已是最新或尚未检查", "Up to date or not checked yet")
+    case .upToDate:
+      message = L10n.t("已是最新版本 \(UpdaterCore.currentVersion())", "Up to date (\(UpdaterCore.currentVersion()))")
+    case .available:
+      if let tag = latest?.tag { message = L10n.t("发现新版本 \(tag)", "Update available: \(tag)") }
+    case .readyToRelaunch:
+      if let tag = latest?.tag {
+        message = L10n.t("已安装 \(tag)，重启应用生效（保留设置与登录项）", "Installed \(tag). Relaunch to finish.")
+      }
+    default: break
+    }
+  }
   @Published var autoCheck = UserDefaults.standard.object(forKey: "autoCheckUpdates") as? Bool ?? true {
     didSet { UserDefaults.standard.set(autoCheck, forKey: "autoCheckUpdates") }
   }

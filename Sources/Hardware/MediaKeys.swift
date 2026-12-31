@@ -250,6 +250,7 @@ final class MediaKeyMonitor {
               let pct = Int((v * 100).rounded())
               if Studio.shared.hud { LevelHUD.shared.display(d, light: true, value: pct) }
               Studio.shared.status = L10n.t("内建亮度", "Built-in Brightness") + " · \(pct)%"
+              dial.syncLiveControls()
             }
           }
         }
@@ -265,6 +266,7 @@ final class MediaKeyMonitor {
       DDCCoordinator.shared.enqueueAdjust(
         display: d, identity: identity, code: code, delta: delta,
         onOptimistic: { pct in
+          dial.channels[DDCCoordinator.key(d, identity, code)]?.previewOptimistic(pct)
           if Studio.shared.hud { LevelHUD.shared.display(d, light: isBrightness, value: pct) }
           Studio.shared.status =
             L10n.t("外接", "External ") + (isBrightness ? L10n.t("亮度", "Brightness") : L10n.t("音量", "Volume")) + " · \(pct)%"
@@ -290,17 +292,27 @@ final class MediaKeyMonitor {
       let cur = defaultOutputMute() ?? false
       if let next = defaultOutputMute(!cur) {
         let pct = next ? 0 : Int(((defaultOutputVolume() ?? 0) * 100).rounded())
-        if Studio.shared.hud, let d = hudDisplay { LevelHUD.shared.display(d, light: false, value: pct) }
+        if Studio.shared.hud, let d = hudDisplay {
+          LevelHUD.shared.display(d, light: false, value: pct, muted: next)
+        }
         Studio.shared.status = next ? L10n.t("系统音量 · 已静音", "System Audio · Muted") : L10n.t("系统音量 · \(pct)%", "System Audio · \(pct)%")
+        dial.syncLiveControls()
       }
       return
     }
+    if delta > 0 && (defaultOutputMute() ?? false) { _ = defaultOutputMute(false) }
     guard let cur = defaultOutputVolume() else { return }
     let next = max(0, min(1, cur + Float(delta) / 100))
     if let actual = defaultOutputVolume(next) {
+      let muted = defaultOutputMute() ?? false
       let pct = Int((actual * 100).rounded())
-      if Studio.shared.hud, let d = hudDisplay { LevelHUD.shared.display(d, light: false, value: pct) }
-      Studio.shared.status = L10n.t("系统音量 · \(pct)%", "System Audio · \(pct)%")
+      if Studio.shared.hud, let d = hudDisplay {
+        LevelHUD.shared.display(d, light: false, value: muted ? 0 : pct, muted: muted)
+      }
+      Studio.shared.status = muted
+        ? L10n.t("系统音量 · 已静音", "System Audio · Muted")
+        : L10n.t("系统音量 · \(pct)%", "System Audio · \(pct)%")
+      dial.syncLiveControls()
     }
   }
   @MainActor private func toggleExternalMute(display d: UInt32, identity: String) {
