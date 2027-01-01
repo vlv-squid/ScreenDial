@@ -652,6 +652,17 @@ extension Dial {
       }
       if includeSystemAudio { addSystemAudioSlider(display: d) }
     }
+    if !builtin(d), let signal = HDRLink.read(d) {
+      if HDRLink.target(d) != nil && !Hardware.onlineDuplicateKeys().contains(screenKey(d)) {
+        let row = action(menu, L10n.t("高动态范围", "High Dynamic Range") + "  ·  " + HDRLink.output(d),
+                         "sun.max.fill", #selector(switchHDR(_:)))
+        row.state = signal.enabled ? .on : .off
+        row.representedObject = d
+        row.toolTip = L10n.t("切换 HDR10 / SDR，15 秒内未确认将恢复", "Switch HDR10 / SDR with 15-second rollback")
+      } else {
+        action(menu, HDRLink.output(d) + "  ·  " + L10n.t("系统设置…", "Settings…"), "display", #selector(settings))
+      }
+    }
     colorSubmenu(d)
   }
   func channel(_ d: UInt32, _ code: UInt8) -> MonitorChannel {

@@ -17,6 +17,15 @@
 
 ---
 
+## 3.9.0 · HDR10 and SDR
+
+Choose **High Dynamic Range** under an external display in the menu bar or open **Settings → Displays → HDR**. The screen may briefly go black. Confirm within 15 seconds to keep the new signal. Otherwise ScreenDial attempts to restore the original mode.
+
+- The menu reads the active output signal. EDR headroom and the macOS HDR preference can differ from that signal.
+- ScreenDial matches resolution, refresh rate, VRR and encoding, preferring the original bit depth. Direct switching is unavailable for mirrored or ambiguous displays and incompatible modes.
+- HDR10 and SDR remember software dimming and contrast separately. Save a preset again to include the output format. Older presets leave HDR unchanged. Wake and reconnect use automatic readback without a confirmation dialog.
+- Private macOS APIs may change. Verified over HDMI on an M4 Mac mini and REDMI G Pro 27U at 4K, 160 Hz fixed, 10-bit 4:4:4.
+
 ## 3.8.0 · Adaptive external display controls
 
 ScreenDial checks each control independently. After three unsuccessful reads, only the affected control changes.
@@ -97,7 +106,7 @@ Software adjustments can affect HDR range. After changing cables or enabling DDC
 | --- | --- |
 | **External DDC/CI** | Matched uniquely against `DCPAVServiceProxy` by vendor, product, and serial number. Hardware writes pause automatically when duplicate identifiers or mirror conflicts are detected. Single external display is hardware-verified; multi-external routing is unit-tested with simulated topologies. |
 | **Color Gamut (ICC) & DDC `0x14`** | ICC switching filters strictly via ColorSync header signatures (`mntr` + `RGB `), hiding CMYK, gray, and filter profiles; one click resets to the system default. DDC `0x14` preset meanings vary by monitor firmware and are only shown when probing reports support. |
-| **HDR & Software Color** | macOS offers no public API to toggle HDR on external displays; ScreenDial reports live EDR headroom and links to System Settings. Software color uses a unified Gamma LUT and restores via `CGDisplayRestoreColorSyncSettings()` on reset/quit. |
+| **HDR & Software Color** | Direct HDR10 / SDR switching for compatible outputs, with separate EDR headroom readings. Software color uses a unified Gamma LUT and restores via `CGDisplayRestoreColorSyncSettings()` on reset/quit. |
 | **Custom / Universal HiDPI** | Two hardware models have verified exact profiles; other displays derive aspect-matched experimental profiles using `gcd`. Writing `/Library/Displays` requires admin approval and a reboot, with automatic backup to `/Library/Application Support/ScreenDial` and one-click restore under **Display Mode → Restore Original HiDPI Profile…**. |
 | **Signing & Updates** | Currently ad-hoc signed without Apple notarization. In-app updates verify `SHA256SUMS`, bundle ID, version, and `codesign --verify --strict --deep` before atomic replacement. |
 
@@ -138,7 +147,7 @@ docs/         # App icon and README screenshots
 - **V3.5**: Directory restructure & multi-file `swiftc` build, unified `ColorEngine`, HDR/EDR inspection, dedicated Displays tab, and `MITNC-1.1` release bundles
 - **V3.6**: Display-only RGB ICC gamut switcher, external DDC `0x14` hardware color presets & RGB gains, and custom display aliases
 - **V3.7**: Live in-app English/Chinese switcher (`System / 简体中文 / English` + sidebar `中/EN` toggle), full-height flush sidebar layout & pixel-aligned UI (`820×620`)
-- **V3.9+**: Menu bar customization, display arrangement/rotation/primary switching, DDC input-source switching, and automation rules
+- **V4.0+**: Menu bar customization, display arrangement/rotation/primary switching, DDC input-source switching, and automation rules
 
 ## License
 

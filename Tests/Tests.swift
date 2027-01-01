@@ -208,6 +208,28 @@ var outOfRange = ColorState(brightnessDim: 1, contrast: 200, warmth: -10, gamma:
 outOfRange.clamp()
 precondition(outOfRange.brightnessDim == 20 && outOfRange.contrast == 130 && outOfRange.warmth == 0 && outOfRange.gamma == 70 && outOfRange.redGain == 50 && outOfRange.greenGain == 100 && outOfRange.blueGain == 50)
 let hdrOff = HDRStatus(potentialEDR: 1.0, currentEDR: 1.0, referenceEDR: 1.0)
+func testSignal(_ id: UInt64, _ hdr: Bool, _ hz: Double = 160, _ vrr: Bool = false,
+                _ depth: Int = 10, _ format: String? = nil) -> HDRLink.Mode {
+  .init(id: id, width: 3840, height: 2160, depth: depth, hz: hz, vrr: vrr,
+        format: hdr ? "HDR10" : "SDR",
+        color: format ?? (hdr ? "HDR10_444LimitedRange" : "YCbCr444LimitedRange"))
+}
+let pq = testSignal(1,true), sdr = testSignal(2,false)
+precondition(pq.alternative(in: [testSignal(3,false,60),testSignal(4,false,160,true),
+  testSignal(5,false,160,false,10,"RGBFullRange")]) == nil)
+precondition(pq.alternative(in:[testSignal(6,false,160,false,8),sdr]) == sdr)
+precondition(sdr.alternative(in:[testSignal(7,true,160,false,8)]) == nil)
+precondition(sdr.alternative(in:[pq]) == pq)
+let legacy = try JSONDecoder().decode(Memory.self, from: JSONEncoder().encode(baseline))
+precondition(legacy.hdrEnabled == nil)
+for state in [true,false] {
+  var scene = legacy
+  scene.hdrEnabled = state
+  let stored = try JSONDecoder().decode(Memory.self, from: JSONEncoder().encode(scene))
+  precondition(stored.hdrEnabled == state && stored.summary.contains(state ? "HDR10" : "SDR"))
+}
+print("PASS: HDR format pairing, depth, refresh, VRR, encoding, legacy presets and explicit SDR")
+
 let hdrOn = HDRStatus(potentialEDR: 2.0, currentEDR: 1.5, referenceEDR: 1.0)
 precondition(!hdrOff.supportsHDR && hdrOn.supportsHDR)
 let iccCount = ColorEngine.installedProfiles().count

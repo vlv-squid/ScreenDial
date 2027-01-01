@@ -516,10 +516,10 @@ class Dial: NSObject, NSMenuDelegate, NSWindowDelegate {
   }
   func confirmMode(_ label: String) -> Bool {
     let alert = NSAlert()
-    alert.messageText = "保留新显示模式？"
-    alert.informativeText = label + "\n15 秒内未确认将尝试恢复原模式"
-    alert.addButton(withTitle: "恢复")
-    alert.addButton(withTitle: "保留")
+    alert.messageText = L10n.t("保留新显示模式？", "Keep this display mode?")
+    alert.informativeText = label + L10n.t("\n15 秒内未确认将尝试恢复原模式", "\nThe previous mode will be restored in 15 seconds unless confirmed.")
+    alert.addButton(withTitle: L10n.t("恢复", "Revert"))
+    alert.addButton(withTitle: L10n.t("保留", "Keep"))
     let timer = Timer(timeInterval: 15, repeats: false) { _ in NSApp.abortModal() }
     RunLoop.main.add(timer, forMode: .modalPanel)
     NSApp.activate(ignoringOtherApps: true)

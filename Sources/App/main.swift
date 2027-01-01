@@ -8,6 +8,7 @@ if CommandLine.arguments.contains("--diagnose") {
   for line in Hardware.diagnoseLines() { print(line) }
   for d in Hardware.onlineDisplays() {
     let kind = builtin(d) ? "Builtin" : "External"
+    if !builtin(d) { print("Output:", HDRLink.output(d)) }
     print("\(kind) display: \(HDRStatus.inspect(display: d).summary)")
   }
   print("HDR probe: \(ColorEngine.hdrSymbolProbe())")

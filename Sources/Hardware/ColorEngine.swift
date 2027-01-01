@@ -34,11 +34,11 @@ struct HDRStatus: Equatable {
   var summary: String {
     if supportsHDR {
       return L10n.t(
-        String(format: "HDR / EDR 可用（峰值 %.2f×，当前 %.2f×）", potentialEDR, currentEDR),
-        String(format: "HDR / EDR Ready (Peak %.2f×, Current %.2f×)", potentialEDR, currentEDR)
+        String(format: "EDR 余量（峰值 %.2f×，当前 %.2f×）", potentialEDR, currentEDR),
+        String(format: "EDR headroom (peak %.2f×, Current %.2f×)", potentialEDR, currentEDR)
       )
     }
-    return L10n.t("SDR（当前模式未开启 HDR / EDR）", "SDR (HDR / EDR inactive)")
+    return L10n.t("当前无额外 EDR 余量", "No additional EDR headroom")
   }
   static func inspect(display d: UInt32) -> HDRStatus {
     guard
@@ -284,22 +284,11 @@ final class ColorEngine: ObservableObject {
     metaCache = metaCache.filter { online.contains($0.key) }
   }
 
-  // Cached once per launch (avoids repeated dlopen on SwiftUI redraws).
-  private static let cachedHDRProbe: String = {
-    let candidates: [(String, UnsafeMutableRawPointer?, String)] = [
-      ("DisplayServices", Hardware.ds, "DisplayServicesSetHDR"),
-      ("DisplayServices", Hardware.ds, "DisplayServicesGetHDR"),
-      ("DisplayServices", Hardware.ds, "DisplayServicesGetLinearBrightness"),
-      ("CoreDisplay", dlopen("/System/Library/Frameworks/CoreDisplay.framework/CoreDisplay", RTLD_LAZY),
-        "CoreDisplay_Display_GetUserBrightness"),
-    ]
-    let found = candidates.compactMap { lib, handle, sym -> String? in
-      guard let handle, dlsym(handle, sym) != nil else { return nil }
-      return "\(lib).\(sym)"
-    }
-    return found.isEmpty ? "未探测到可用私有 HDR 控制符号（保留只读检测）" : "探测到符号：" + found.joined(separator: ", ")
-  }()
-  static func hdrSymbolProbe() -> String { cachedHDRProbe }
+  static func hdrSymbolProbe() -> String {
+    let available = Hardware.onlineDisplays().contains { HDRLink.target($0) != nil }
+    return available ? L10n.t("有匹配的 HDR10 / SDR 输出模式", "Matching HDR10 / SDR modes available")
+      : L10n.t("没有可配对的 HDR10 / SDR 输出模式", "No matching HDR10 / SDR modes")
+  }
 
   // Read-only DDC color VCP capability probe for external displays.
   func probeDDCColor(display d: UInt32) {

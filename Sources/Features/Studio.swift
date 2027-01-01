@@ -5,6 +5,7 @@ struct Memory: Codable {
   var width: Int, height: Int, pixels: Int, rate: Double
   var light: Float?, sound: Float?, tone: Int?
   var softwareLight: Int?, softwareTone: Int?
+  var hdrEnabled: Bool?
   func merging(_ newer: Memory) -> Memory {
     var merged = newer
     merged.light = newer.softwareLight == nil ? (newer.light ?? light) : nil
@@ -14,6 +15,7 @@ struct Memory: Codable {
   }
   var summary: String {
     var a = ["\(width) × \(height)", "\(Int(rate.rounded())) Hz"]
+    if let hdrEnabled { a.append(hdrEnabled ? "HDR10" : "SDR") }
     if let softwareLight { a.append(L10n.t("软件亮度", "Dimming") + " \(softwareLight)%") }
     if let softwareTone { a.append(L10n.t("软件对比", "SW contrast") + " \(softwareTone)%") }
     if let light { a.append(L10n.t("亮度", "Bright") + " \(Int((light*100).rounded()))%") }
@@ -70,7 +72,7 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate {
   static let shared = Studio()
   let prefs = UserDefaults.standard
   @Published var scenes = [SceneMap](repeating: [:], count: 3)
-  var busy = false
+  @Published var busy = false
   @Published var status = "准备就绪"
   @Published var wake = true
   @Published var reconnect = true
@@ -119,7 +121,7 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate {
     let hdrProbe = ColorEngine.hdrSymbolProbe()
     let hdrSummaries = Hardware.onlineDisplays().map {
       (builtin($0) ? L10n.t("内屏: ", "Built-in: ") : L10n.t("外屏: ", "External: "))
-        + HDRStatus.inspect(display: $0).summary
+        + (builtin($0) ? "" : HDRLink.output($0) + " · ") + HDRStatus.inspect(display: $0).summary
     }
     diagReportText =
       ([
@@ -175,7 +177,8 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate {
         sound: local ? speaker() : await getDDC(d, 98).map { Float($0) / 100 },
         tone: local ? state.contrast : softTone ? nil : await getDDC(d, 18),
         softwareLight: softLight ? state.brightnessDim : nil,
-        softwareTone: softTone ? state.contrast : nil)
+        softwareTone: softTone ? state.contrast : nil,
+        hdrEnabled: HDRLink.target(d) == nil ? nil : HDRLink.read(d)?.enabled)
     }
     return result
   }
@@ -538,6 +541,10 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate {
           if !ColorEngine.shared.setContrast(d, x) { paramFailed.insert(k) }
         }
       } else {
+        if let desired = v.hdrEnabled, !(await HDRLink.change(d, to: desired, confirm: only == nil)) {
+          paramFailed.insert(k)
+          continue
+        }
         if let value = v.softwareLight, !ColorEngine.shared.setDimming(d, value) { paramFailed.insert(k) }
         if let value = v.softwareTone, !ColorEngine.shared.setContrast(d, value) { paramFailed.insert(k) }
         dial.channels.values.filter { $0.d == d }.forEach { $0.syncSoftware() }
@@ -834,6 +841,7 @@ struct Preferences: View {
                   model.status = L10n.t("已恢复「\(displayTitle)」原始色彩", "Reset color for \(displayTitle)")
                 }.controlSize(.small)
               }
+              if !builtin(d) { SignalControl(display: d, model: model) }
               Text("\(modeLabel)  ·  \(hdr.summary)")
                 .font(.caption).foregroundStyle(hdr.supportsHDR ? .orange : .secondary)
               VStack(alignment: .leading, spacing: 6) {
@@ -960,8 +968,8 @@ struct Preferences: View {
           }
         }
         Text(L10n.t(
-          "ICC 色域切换由 macOS ColorSync 管理（仅筛选显示器 RGB 描述文件，可一键恢复系统默认）；DDC 0x14 切换外屏固件色彩预设。HDR 开关因 macOS 无公开 API，保留状态检测与系统设置跳转。",
-          "ICC gamut switching uses macOS ColorSync (display RGB profiles only, one-click reset). DDC 0x14 switches firmware presets. HDR toggle opens System Settings because macOS exposes no public API."
+          "ICC 色域切换由 macOS ColorSync 管理（仅筛选显示器 RGB 描述文件，可一键恢复系统默认）；DDC 0x14 切换外屏固件色彩预设。HDR 切换使用系统私有接口，需匹配分辨率、刷新率和信号编码。软件调光可能降低 HDR 动态范围。",
+          "ICC gamut switching uses macOS ColorSync (display RGB profiles only, one-click reset). DDC 0x14 switches firmware presets. HDR uses private APIs and requires matching resolution, refresh rate and encoding. Software dimming may reduce HDR range."
         ))
         .font(.caption).foregroundStyle(.secondary)
         .padding(.bottom, 8)
@@ -1254,5 +1262,31 @@ struct Preferences: View {
       )
       Text("\(value)").font(.caption2.monospacedDigit()).frame(width: 24, alignment: .trailing)
     }
+  }
+}
+
+private struct SignalControl: View {
+  let display: UInt32
+  @ObservedObject var model: Studio
+  var body: some View {
+    let signal = HDRLink.read(display)
+    let available = HDRLink.target(display) != nil && !Hardware.onlineDuplicateKeys().contains(screenKey(display))
+    HStack(spacing: 10) {
+      Image(systemName: "sun.max.fill").foregroundStyle(signal?.enabled == true ? Color.orange : Color.secondary)
+      VStack(alignment: .leading, spacing: 2) {
+        Text(HDRLink.output(display)).font(.system(.body, design: .rounded).weight(.semibold))
+        Text(available ? L10n.t("HDR 与 SDR 分别记忆软件亮度、对比度", "Separate software brightness and contrast per signal")
+                       : L10n.t("没有匹配的输出模式，请使用系统显示设置", "No matching mode. Use System Settings."))
+          .font(.caption).foregroundStyle(.secondary)
+      }
+      Spacer()
+      if available {
+        Toggle("HDR", isOn: Binding(get: { signal?.enabled == true },
+          set: { model.toggleHDR(display, enabled: $0) }))
+          .toggleStyle(.switch).controlSize(.small).disabled(model.busy)
+      } else {
+        Button(L10n.t("系统设置", "Settings")) { dial.settings() }.controlSize(.small)
+      }
+    }.padding(9).background(Color.primary.opacity(0.045), in: RoundedRectangle(cornerRadius: 9))
   }
 }
