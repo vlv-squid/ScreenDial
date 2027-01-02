@@ -109,10 +109,12 @@ struct DesktopLayout: Equatable {
   @MainActor func commit(from prior: Self) async {
     let studio = Studio.shared
     guard !studio.busy, Self.read() == prior, self != prior else { return }
+    studio.cancelRecall()
     studio.busy = true
     defer { studio.busy = false }
     let title = L10n.t("显示器排列与主屏","Arrangement and main display")
     if await write(), dial.confirmMode(title), Self.read() == self, await write(.permanently) {
+      studio.rememberIfEnabled(self)
       studio.status = L10n.t("已保存显示器排列","Arrangement saved")
     } else if await prior.write() {
       studio.status = L10n.t("已恢复原排列","Arrangement restored")

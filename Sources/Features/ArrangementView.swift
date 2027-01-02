@@ -72,6 +72,13 @@ struct ArrangementView: View {
             Text(L10n.t("拖动屏幕贴边排列，白条标记主屏。","Drag to snap edges. The white bar marks the main display."))
               .font(.caption).foregroundStyle(.secondary)
             Spacer()
+            let saved = model.recallEnabled && model.remembered.contains { $0.target(for:live) == live }
+            Button { model.remember(live) } label: {
+              Label(saved ? L10n.t("已记住","Saved") : L10n.t("记住组合","Remember"),
+                    systemImage:saved ? "checkmark.circle.fill" : "bookmark")
+            }
+              .disabled(layout != live || saved)
+              .help(L10n.t("记住已应用的排列和主屏并启用自动恢复","Save the applied layout and enable automatic recall"))
             Button(L10n.t("重置","Reset")) { editor.draft = nil }.disabled(layout == live)
             Button(L10n.t("应用排列","Apply Layout")) {
               Task { @MainActor in await layout.commit(from:live); editor.draft = nil }

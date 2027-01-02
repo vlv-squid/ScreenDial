@@ -616,7 +616,7 @@ extension Dial {
     }
     registerLiveAudio(slider: b, icon: b.iconView, display: d, deviceID: state.id)
   }
-  func controls(_ d: UInt32, includeSystemAudio: Bool = true) {
+  func controls(_ d: UInt32, includeSystemAudio: Bool = true, section:MenuSection? = nil) {
     if CGDisplayIsBuiltin(d) != 0 {
       if let x = Hardware.light(d) {
         let b = level(L10n.t("亮度", "Brightness"), "sun.max.fill", Double(x) * 100)
@@ -631,6 +631,7 @@ extension Dial {
         }
         registerLiveBrightness(display: d, slider: b)
       }
+      section?.mark(.brightness)
       if ColorEngine.shared.state(for: d).contrast != 100 || CGDisplayGammaTableCapacity(d) > 1 {
         let b = level(
           L10n.t("软件对比度", "Contrast"), "circle.lefthalf.filled",
@@ -640,6 +641,7 @@ extension Dial {
           if !ColorEngine.shared.setContrast(d, v) { b?.valueLabel.stringValue = L10n.t("失败", "Fail") }
         }
       }
+      section?.mark(.contrast)
       if includeSystemAudio { addSystemAudioSlider(display: d) }
     } else if Hardware.onlineDuplicateKeys().contains(screenKey(d)) {
       info(menu, L10n.t("设备标识重复 · 暂停硬件控制", "Duplicate ID · DDC paused"), "exclamationmark.triangle")
@@ -652,10 +654,13 @@ extension Dial {
       ] {
         let b = level(title, icon, 0)
         channel(d, UInt8(code)).attach(b)
+        section?.mark(code == 16 ? .brightness : code == 18 ? .contrast : .monitorAudio)
       }
       if includeSystemAudio { addSystemAudioSlider(display: d) }
     }
+    section?.mark(.audio)
     if !builtin(d) { rotationMenu(menu,d) }
+    section?.mark(.rotation)
     if !builtin(d), let signal = HDRLink.read(d) {
       if HDRLink.target(d) != nil && !Hardware.onlineDuplicateKeys().contains(screenKey(d)) {
         let row = action(menu, L10n.t("高动态范围", "High Dynamic Range") + "  ·  " + HDRLink.output(d),
@@ -667,7 +672,9 @@ extension Dial {
         action(menu, HDRLink.output(d) + "  ·  " + L10n.t("系统设置…", "Settings…"), "display", #selector(settings))
       }
     }
+    section?.mark(.hdr)
     colorSubmenu(d)
+    section?.mark(.color)
   }
   func channel(_ d: UInt32, _ code: UInt8) -> MonitorChannel {
     let key = "\(d)-\(screenKey(d))-\(code)"

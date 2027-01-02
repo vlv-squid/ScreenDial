@@ -75,6 +75,23 @@ func getDDC(_ d: UInt32, _ code: UInt8, _ value: Int? = nil, delta: Int? = nil) 
 final class Studio: NSObject, ObservableObject, NSWindowDelegate {
   static let shared = Studio()
   let prefs = UserDefaults.standard
+  var recallTask: Task<Void,Never>?
+  @Published var remembered = [RememberedDesktop]() {
+    didSet { prefs.set(try? JSONEncoder().encode(remembered),forKey:"layouts313") }
+  }
+  @Published var recallEnabled = false {
+    didSet {
+      prefs.set(recallEnabled,forKey:"layoutRecall313")
+      if !recallEnabled { cancelRecall() }
+    }
+  }
+  @Published var menuOrder = MenuOrder() {
+    didSet {
+      prefs.set(menuOrder.order.map(\.rawValue),forKey:"menuOrder313")
+      prefs.set(menuOrder.hidden.map(\.rawValue),forKey:"hiddenMenu313")
+    }
+  }
+  @Published var presetLabels = [String]()
   @Published var scenes = [SceneMap](repeating: [:], count: 3)
   @Published var busy = false
   @Published var status = "准备就绪"
@@ -197,7 +214,9 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate {
   func save() {
     prefs.set(try? JSONEncoder().encode(slots), forKey: "shortcuts")
     prefs.set(hud, forKey: "hud")
-    prefs.set(try? JSONEncoder().encode(scenes), forKey: "profiles3")
+    prefs.set(try? JSONEncoder().encode(Array(scenes.prefix(3))),forKey:"profiles3")
+    prefs.set(try? JSONEncoder().encode(Array(scenes.dropFirst(3))),forKey:"presetCopies313")
+    prefs.set(presetLabels,forKey:"presetLabels313")
     for (k, v) in [
       "wake": wake, "reconnect": reconnect, "keys": keys, "mediaKeys": mediaKeys, "followBrightness": followBrightness,
     ] { prefs.set(v, forKey: k) }
@@ -245,14 +264,10 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate {
     mediaMode = prefs.integer(forKey: "mediaMode")
     mediaFixedKey = prefs.string(forKey: "mediaFixedKey") ?? ""
     aliases = prefs.dictionary(forKey: "displayAliases") as? [String: String] ?? [:]
-    selected = min(2, max(0, prefs.integer(forKey: "selected")))
+    loadPersonalization()
     target = prefs.integer(forKey: "target")
     step = prefs.integer(forKey: "step")
-    if let data = prefs.data(forKey: "profiles3"),
-      let stored = try? JSONDecoder().decode([SceneMap].self, from: data), stored.count == 3
-    {
-      scenes = stored
-    } else {
+    if !loadLibrary() {
       busy = true
       Task { @MainActor in
         defer { busy = false }
@@ -274,6 +289,7 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate {
       }
     }
     known = Set(screens().map(screenKey))
+    queueRecall(known)
     dial.probeExternalControls()
     let center = NSWorkspace.shared.notificationCenter
     for n in [NSWorkspace.didWakeNotification, NSWorkspace.screensDidWakeNotification] {
@@ -452,9 +468,10 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate {
       }
     )
   }
-  func woke() { BrightnessFollower.shared.configure(); if wake { schedule(known.union(screens().map(screenKey))) } }
+  func woke() { queueRecall(Set(screens().map(screenKey))); BrightnessFollower.shared.configure(); if wake { schedule(known.union(screens().map(screenKey))) } }
   func changed(_ now: Set<String>) {
     let added = now.subtracting(known)
+    if now != known { queueRecall(now) }
     known = now
     objectWillChange.send()
     BrightnessFollower.shared.configure()
@@ -491,10 +508,11 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate {
     return missing.union(modeFailed).union(paramFailed)
   }
   @MainActor func runPreset(_ i: Int, only: Set<String>? = nil) async -> Set<String> {
-    guard !busy else { return only ?? [] }
+    guard scenes.indices.contains(i), !busy else { return only ?? [] }
     busy = true
     defer { busy = false }
-    status = "正在应用" + names[i]
+    if only == nil { cancelRecall() }
+    status = "正在应用" + presetNames[i]
     let active = screens()
     let duplicates = Hardware.onlineDuplicateKeys()
     var previous = [UInt32: CGDisplayMode]()
@@ -576,7 +594,7 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate {
       } else { skippedLayout = true }
     }
     if !previous.isEmpty || proposed != nil {
-      guard dial.confirmMode("预设 · " + names[i]) else {
+      guard dial.confirmMode("预设 · " + presetNames[i]) else {
         await rollback()
         status = "已取消显示变更"
         return []
@@ -587,6 +605,7 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate {
           status = "未能保存显示器排列"
           return Set(target.members)
         }
+        rememberIfEnabled(target)
       }
     }
     let currentScreens = screens()
@@ -635,7 +654,7 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate {
     let failed = Self.presetOutcome(
       targets: expected, available: currentKeys, modeFailed: modeFailed, paramFailed: paramFailed)
     status =
-      count == 0 ? "没有匹配的显示器" : names[i] + " · \(count) 台显示器" + (failed.isEmpty ? "已应用" : "部分参数未恢复")
+      count == 0 ? "没有匹配的显示器" : presetNames[i] + " · \(count) 台显示器" + (failed.isEmpty ? "已应用" : "部分参数未恢复")
     if skippedLayout { status += L10n.t(" · 屏幕组合不匹配，已跳过排列"," · Layout skipped for this display set") }
     return failed
   }
@@ -668,7 +687,7 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate {
     window?.makeKeyAndOrderFront(nil)
   }
   func store(_ i: Int) {
-    guard !busy else { return }
+    guard scenes.indices.contains(i), !busy else { return }
     busy = true
     status = "正在读取显示器…"
     Task { @MainActor in
@@ -680,7 +699,7 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate {
       }
       scenes[i].merge(snap) { old, new in old.merging(new) }
       save()
-      status = "已保存当前参数到「" + names[i] + "」"
+      status = "已保存当前参数到「" + presetNames[i] + "」"
     }
   }
 }
@@ -697,11 +716,12 @@ struct Preferences: View {
       L10n.t("自动恢复", "Recovery"),
       L10n.t("软件更新", "Updates"),
       L10n.t("诊断与关于", "Diagnostics & About"),
+      L10n.t("菜单定制","Menu Layout"),
     ]
   }
   let icons = [
     "square.grid.2x2", "display.2", "keyboard", "arrow.triangle.2.circlepath",
-    "arrow.down.circle", "stethoscope",
+    "arrow.down.circle", "stethoscope", "list.bullet.indent",
   ]
   var body: some View {
     HStack(spacing: 0) {
@@ -718,7 +738,7 @@ struct Preferences: View {
         .padding(.bottom, 18)
 
         VStack(spacing: 4) {
-          ForEach(0..<6, id: \.self) { i in
+          ForEach([0,1,6,2,3,4,5], id: \.self) { i in
             Button {
               model.page = i
               if i == 1 {
@@ -797,10 +817,12 @@ struct Preferences: View {
             presetsPage
           } else if model.page == 1 {
             displaysPage
+          } else if model.page == 6 {
+            MenuPreferences(model:model)
           } else if model.page == 2 {
             ScrollView { shortcutsPage }
           } else if model.page == 3 {
-            recoveryPage
+            ScrollView { recoveryPage }
           } else if model.page == 4 {
             updatesPage
           } else {
@@ -835,20 +857,33 @@ struct Preferences: View {
   private var presetsPage: some View {
     ScrollView {
     VStack(alignment: .leading, spacing: 14) {
-      Text(L10n.t("手动应用可恢复旋转、排列和主屏。唤醒与重连时不移动桌面。", "Apply manually to restore orientation, layout and main display. Wake and reconnect leave the desktop in place."))
+      Text(L10n.t("点击铅笔修改名称，点击叠加图标创建独立副本。手动应用可恢复旋转与排列。", "Rename with the pencil or duplicate with the plus icon. Apply manually to restore rotation and layout."))
         .foregroundStyle(.secondary)
-      ForEach(0..<3, id: \.self) { i in
+      ForEach(model.scenes.indices, id: \.self) { i in
         GroupBox {
           VStack(alignment: .leading, spacing: 9) {
             HStack {
               HStack(spacing: 8) {
-                Image(systemName: glyphs[i])
+                Image(systemName: presetGlyph(i))
                   .font(.system(size: 14, weight: .medium))
                   .foregroundStyle(Color.accentColor)
                   .frame(width: 18, alignment: .center)
-                Text(names[i]).font(.headline).foregroundStyle(Color.accentColor)
+                Text(model.presetNames[i]).font(.headline).foregroundStyle(Color.accentColor).lineLimit(1)
+                  .help(model.presetNames[i])
+                Button { model.renameDialog(i) } label:{ Image(systemName:"pencil") }
+                  .buttonStyle(.borderless).help(L10n.t("重命名","Rename"))
+                Button { model.duplicatePreset(i) } label:{ Image(systemName:"plus.square.on.square") }
+                  .buttonStyle(.borderless).help(L10n.t("复制为新预设","Duplicate preset"))
+                if i >= 3 {
+                  Button { model.deleteCopy(i) } label:{ Image(systemName:"trash") }
+                    .buttonStyle(.borderless).help(L10n.t("删除副本","Delete copy"))
+                }
               }
               Spacer()
+              if i == model.selected {
+                Image(systemName:"arrow.triangle.2.circlepath").foregroundStyle(.secondary)
+                  .help(L10n.t("自动恢复所用预设","Selected for automatic recovery"))
+              }
               Button(L10n.t("保存当前", "Save Current")) { model.store(i) }
               Button(L10n.t("应用", "Apply")) { model.apply(i) }.buttonStyle(.borderedProminent)
             }
@@ -1176,6 +1211,7 @@ struct Preferences: View {
 
   private var recoveryPage: some View {
     VStack(alignment: .leading, spacing: 14) {
+      RecallSettings(model:model)
       GroupBox {
         VStack(alignment: .leading, spacing: 18) {
           Toggle(L10n.t("Mac 或显示器唤醒后恢复", "Restore after wake"), isOn: $model.wake).onChange(of: model.wake) {
@@ -1188,7 +1224,7 @@ struct Preferences: View {
               model.save()
             }
           Picker(L10n.t("恢复预设", "Restore Preset"), selection: $model.selected) {
-            ForEach(0..<3, id: \.self) { i in Text(names[i]).tag(i) }
+            ForEach(model.scenes.indices, id: \.self) { i in Text(model.presetNames[i]).tag(i) }
           }.onChange(of: model.selected) { model.save() }
         }.padding(12)
       }

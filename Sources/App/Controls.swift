@@ -12,9 +12,9 @@ struct Shortcut: Codable, Equatable {
       L10n.t("降低亮度", "Brightness Down"),
       L10n.t("降低音量", "Volume Down"),
       L10n.t("提高音量", "Volume Up"),
-      L10n.t("办公模式", "Office Preset"),
-      L10n.t("阅读模式", "Reading Preset"),
-      L10n.t("影音模式", "Cinema Preset"),
+      Studio.shared.presetNames[0],
+      Studio.shared.presetNames[1],
+      Studio.shared.presetNames[2],
       L10n.t("打开设置", "Open Settings"),
     ]
   }

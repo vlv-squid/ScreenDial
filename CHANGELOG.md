@@ -1,9 +1,15 @@
-## ScreenDial 3.12.0
+## ScreenDial 3.13.0
 
-- 设置中的显示器排列支持拖动贴边、编号识别、预览和重置。白条标记主屏，也可以从菜单栏直接切换。
-- 预设保存旋转、相对位置和主屏。手动应用会先切换方向和分辨率，再检查显示器组合并恢复排列。旧预设可继续使用，重新保存后记录新字段。
-- 桌面变更提供 15 秒确认。镜像、身份重复或屏幕集合不匹配时跳过排列。唤醒和重连保留原有自动恢复策略，不自动移动桌面或旋转。
-- 修复旧 SDK 构建的正式包在 macOS 27 上部分菜单图标被隐藏的问题。
-- 已在 Mac mini M4 和小米 G Pro 27U 上通过预设切换至 90°，取消后恢复 0°、4K 160 Hz 和 HDR10。
+**[Download the Mac installer / 下载 Mac 安装包](https://github.com/vlv-squid/ScreenDial/releases/download/v3.13.0/ScreenDial-3.13.0-arm64.dmg)**
 
-Apple Silicon · macOS 15+。临时签名，未经 Apple 公证。许可见 [MITNC-1.1](https://github.com/vlv-squid/ScreenDial/blob/v3.12.0/LICENSE)。
+- Remember a multi-display layout and its main display. ScreenDial restores it on launch, wake or reconnect when display identities and logical sizes match.
+- Reorder or hide 17 menu controls. Hold Option when opening the menu to see hidden controls temporarily.
+- Rename presets and create independent copies. The original three keyboard shortcuts keep their assignments.
+
+## 本次更新
+
+- 在「显示器」点「记住组合」。启动、唤醒或重新接入时，屏幕身份和逻辑尺寸都匹配才会恢复排列与主屏。
+- 在「菜单定制」调整 17 项功能的顺序和可见性。按住 Option 打开菜单可暂时显示隐藏项。
+- 预设支持改名、复制和删除副本，副本也能设为自动恢复目标。原有三个快捷键保持不变。
+
+Apple Silicon · macOS 15+ · Ad-hoc signed, not notarized / 临时签名，未经 Apple 公证。 [License / 许可](https://github.com/vlv-squid/ScreenDial/blob/v3.13.0/LICENSE)

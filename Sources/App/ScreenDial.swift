@@ -305,6 +305,7 @@ class Dial: NSObject, NSMenuDelegate, NSWindowDelegate {
     liveAudio = nil
     builders.removeAll()
     menu.removeAllItems()
+    let order = Studio.shared.menuOrder.displayed(revealHidden:NSEvent.modifierFlags.contains(.option))
     let activeScreens = NSScreen.screens
     let onlineDuplicates = Hardware.onlineDuplicateKeys()
     let hasBuiltinOnline = activeScreens.contains {
@@ -335,9 +336,11 @@ class Dial: NSObject, NSMenuDelegate, NSWindowDelegate {
         menu.addItem(.separator())
         continue
       }
+      let section = MenuSection(menu)
       if activeScreens.count > 1, CGDisplayIsMain(d) == 0, DesktopLayout.read() != nil {
         action(menu,L10n.t("设为主屏","Make Main Display"),"menubar.rectangle",#selector(makePrimary(_:))).representedObject = (d,baseKey)
       }
+      section.mark(.primary)
       let list: [CGDisplayMode]
       if let cached = catalogs[d] {
         list = cached
@@ -358,10 +361,11 @@ class Dial: NSObject, NSMenuDelegate, NSWindowDelegate {
         !systemAudioPlaced
         && (builtIn || (!hasBuiltinOnline && (CGDisplayIsMain(d) != 0 || s === activeScreens.first)))
       if placeAudioHere { systemAudioPlaced = true }
-      controls(d, includeSystemAudio: placeAudioHere)
+      controls(d, includeSystemAudio: placeAudioHere, section:section)
       let start = menu.items.count
       quickScale(d, c, list, profile: profile)
       if start == menu.items.count { info(menu, c.label, "rectangle") }
+      section.mark(.scale)
       let fav = group(menu, L10n.t("常用与收藏", "Favorites"), "star")
       let saved = UserDefaults.standard.stringArray(forKey: "fav." + key) ?? []
       let pinned = saved.contains(c.label)
@@ -394,6 +398,7 @@ class Dial: NSObject, NSMenuDelegate, NSWindowDelegate {
       for m in list where !saved.isEmpty && saved.contains(m.label) {
         choice(fav, m.label, d, m, c)
       }
+      section.mark(.favorites)
       let modeMenu = group(menu, L10n.t("显示模式 · ", "Display Mode · ") + c.sizeLabel, "rectangle.on.rectangle")
       if let other = list.first(where: {
         $0.width == c.width && $0.height == c.height && $0.refreshRate == c.refreshRate
@@ -411,10 +416,12 @@ class Dial: NSObject, NSMenuDelegate, NSWindowDelegate {
           "arrow.uturn.backward.circle", #selector(quickRestore(_:)))
         restoreItem.representedObject = (d, name)
       }
+      section.mark(.modes)
       let rates = group(menu, L10n.t("刷新率 · ", "Refresh Rate · ") + c.hz, "waveform.path.ecg")
       for m in list where m.sizeLabel == c.sizeLabel && m.density == c.density {
         choice(rates, m.hz, d, m, c)
       }
+      section.mark(.rates)
       let details = group(menu, L10n.t("显示器信息", "Display Info"), "info.circle")
       info(details, L10n.t("桌面 · ", "Desktop · ") + c.sizeLabel, "macwindow")
       info(details, L10n.t("渲染 · ", "Render · ") + "\(c.pixelWidth) × \(c.pixelHeight)", "square.grid.3x3")
@@ -460,6 +467,8 @@ class Dial: NSObject, NSMenuDelegate, NSWindowDelegate {
         }
         if #available(macOS 27.0, *) { self.showIcons(modeMenu) }
       }
+      section.mark(.info)
+      section.finish(order)
       menu.addItem(.separator())
     }
     if ColorEngine.shared.hasActiveAdjustments || !curves.isEmpty {
@@ -467,22 +476,29 @@ class Dial: NSObject, NSMenuDelegate, NSWindowDelegate {
         menu, L10n.t("恢复原始色彩与对比度", "Reset Color & Contrast"), "arrow.counterclockwise",
         #selector(resetCurves))
     }
+    let sharedTools = MenuSection(menu)
     if !Studio.shared.scenes.isEmpty { info(menu, Studio.shared.status, "info.circle") }
+    sharedTools.mark(.status)
     let presets = group(menu, L10n.t("配置预设", "Presets"), "square.grid.2x2")
+    let names = Studio.shared.presetNames
     for i in names.indices {
-      let item = action(presets, names[i], glyphs[i], #selector(Studio.choose(_:)))
+      let item = action(presets, names[i], presetGlyph(i), #selector(Studio.choose(_:)))
       item.target = Studio.shared
       item.tag = i
     }
+    sharedTools.mark(.presets)
     if activeScreens.count > 1 {
       action(menu,L10n.t("排列显示器…","Arrange Displays…"),"rectangle.3.group",#selector(arrangeScreens))
     }
+    sharedTools.mark(.arrangement)
+    action(menu, L10n.t("系统显示设置…", "System Display Settings…"), "gearshape", #selector(settings))
+    sharedTools.mark(.systemSettings)
+    sharedTools.finish(order)
     let prefs = action(
       menu, L10n.t("ScreenDial 设置…", "ScreenDial Settings…"), "slider.horizontal.3",
       #selector(Studio.show))
     prefs.target = Studio.shared
     prefs.keyEquivalent = ","
-    action(menu, L10n.t("系统显示设置…", "System Display Settings…"), "gearshape", #selector(settings))
     menu.addItem(
       withTitle: L10n.t("退出 ScreenDial", "Quit ScreenDial"),
       action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q"

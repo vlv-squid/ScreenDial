@@ -17,6 +17,16 @@
 
 ---
 
+## 3.13.0 · Layout recall, menu customization and preset copies
+
+![Menu customization](docs/menu-313.png)
+
+- **Remember a desktop** — Apply a multi-display layout and click **Remember**. At launch, wake or reconnect, ScreenDial matches display identities and logical sizes before restoring arrangement and main display. Each set has one record. Confirming a new arrangement updates a remembered set. Pause recall or forget a record under **Recovery**. Layout recall leaves rotation and resolution alone and runs separately from parameter recovery.
+- **Customize menus** — Under **Menu Layout**, move features with the arrows and hide them with switches. Hold Option when opening the menu to temporarily reveal hidden supported items. Settings and Quit stay available.
+- **Reuse presets** — Rename with the pencil or create a separate copy with the plus icon. Copies can be saved, applied, deleted or selected for recovery. The three original shortcut assignments remain intact.
+
+Run `zsh Scripts/test.sh` for automated tests. Run `zsh Scripts/test-layout.sh` manually on a Mac with one built-in display only. It temporarily adds a virtual screen, changes the main display and simulates reconnection. Windows may move.
+
 ## 3.12.0 · Display arrangement and presets
 
 ![Display arrangement panel](docs/layout-312.png)
