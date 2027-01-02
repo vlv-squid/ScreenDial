@@ -131,6 +131,22 @@ ScreenDial 会分别检测亮度、对比度和屏幕音量。首次连接请等
 
 ## 安装与快速开始
 
+### Homebrew
+
+[安装与卸载说明](https://github.com/vlv-squid/homebrew-screendial)
+
+```sh
+brew install --cask vlv-squid/screendial/screendial
+```
+
+退出 ScreenDial 后更新
+
+```sh
+brew update && brew upgrade --cask screendial
+```
+
+这是项目维护的第三方 Tap。若已有手动安装版，先退出并将旧应用移出应用程序目录备份，避免重复安装。后续请统一用 Homebrew 更新。临时签名版本未经 Apple 公证，首次打开仍可能被拦截，请先核实来源。
+
 ### DMG 安装包（推荐）
 
 1. 前往 [Releases](https://github.com/vlv-squid/ScreenDial/releases/latest) 下载 `ScreenDial-<version>-arm64.dmg` 与 `SHA256SUMS`。

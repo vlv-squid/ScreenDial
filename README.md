@@ -131,6 +131,22 @@ Software adjustments can affect HDR range. After changing cables or enabling DDC
 
 ## Installation
 
+### Homebrew
+
+[Tap and uninstall instructions](https://github.com/vlv-squid/homebrew-screendial)
+
+```sh
+brew install --cask vlv-squid/screendial/screendial
+```
+
+Quit ScreenDial before updating
+
+```sh
+brew update && brew upgrade --cask screendial
+```
+
+This is a project-maintained third-party tap. Quit and move any manually installed copy aside first. Use Homebrew for future updates. Builds are ad hoc signed and unnotarized. Verify the source before opening if macOS blocks first launch.
+
 ### DMG Installer (Recommended)
 
 1. Download `ScreenDial-<version>-arm64.dmg` and `SHA256SUMS` from [Releases](https://github.com/vlv-squid/ScreenDial/releases/latest).
