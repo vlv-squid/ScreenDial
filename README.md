@@ -17,6 +17,24 @@
 
 ---
 
+## 3.10.0 · Follow brightness keys
+
+**Settings → Shortcuts → Follow brightness keys for software dimming** is on by default. F1/F2 use the selected step for software-dimmed external displays (20–100%). Standard function-key layouts may require Fn.
+
+- Follow mode leaves volume, mute and built-in brightness to macOS. It respects the cursor, fixed display or sync target. Active full capture takes priority to prevent double adjustments.
+- If the listener is unavailable, click **Check Input Monitoring**, allow ScreenDial in **Privacy & Security → Input Monitoring**, then relaunch if requested. The listener uses system-defined events and brightness controls, including the Apple keyboard’s F1/F2 elements. It does not record typed text. After ad-hoc signature changes you may need to remove and re-add ScreenDial.
+- macOS manages built-in HDR playback automatically. Current EDR headroom does not indicate an HDR switch.
+
+### Single presses and permissions
+
+| Action | Expected result at the default step |
+| --- | --- |
+| Tap brightness down | 100% → 95% |
+| Hold the key or receive repeat events | No auto-repeat in follow mode |
+| Release and tap brightness up | 95% → 100% |
+
+Keyboard Shortcuts shows the most recent brightness key received. If no feedback appears, check permissions and the display target. If feedback appears without a change, check that the external display uses software dimming and is within its adjustment range. Full capture uses a separate Accessibility permission.
+
 ## 3.9.0 · HDR10 and SDR
 
 Choose **High Dynamic Range** under an external display in the menu bar or open **Settings → Displays → HDR**. The screen may briefly go black. Confirm within 15 seconds to keep the new signal. Otherwise ScreenDial attempts to restore the original mode.

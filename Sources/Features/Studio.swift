@@ -77,6 +77,10 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate {
   @Published var wake = true
   @Published var reconnect = true
   @Published var keys = true
+  @Published var followBrightness = true
+  @Published var brightnessFeedback = ""
+  @Published var followStatus = ""
+  @Published var followNeedsAccess = false
   @Published var mediaKeys = false
   @Published var mediaMode = 0
   @Published var mediaFixedKey = ""
@@ -128,6 +132,7 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate {
         "ScreenDial \(UpdaterCore.currentVersion())",
         sysLine,
         L10n.t("辅助功能权限: ", "Accessibility: ") + axStatus,
+        L10n.t("亮度键跟随: ", "Brightness follow: ") + (followBrightness ? followStatus : L10n.t("已关闭", "Off")),
         L10n.t("已备份 HiDPI 配置的在线屏幕: ", "Backed-up HiDPI online displays: ") + "\(backupCount)",
       ] + diagLines + hdrSummaries + [hdrProbe])
       .joined(separator: "\n")
@@ -187,7 +192,7 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate {
     prefs.set(hud, forKey: "hud")
     prefs.set(try? JSONEncoder().encode(scenes), forKey: "profiles3")
     for (k, v) in [
-      "wake": wake, "reconnect": reconnect, "keys": keys, "mediaKeys": mediaKeys,
+      "wake": wake, "reconnect": reconnect, "keys": keys, "mediaKeys": mediaKeys, "followBrightness": followBrightness,
     ] { prefs.set(v, forKey: k) }
     prefs.set(mediaMode, forKey: "mediaMode")
     prefs.set(mediaFixedKey, forKey: "mediaFixedKey")
@@ -211,7 +216,7 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate {
   }
   func start() {
     prefs.register(defaults: [
-      "wake": true, "reconnect": true, "keys": true, "mediaKeys": false, "mediaMode": 0, "step": 5,
+      "wake": true, "reconnect": true, "keys": true, "mediaKeys": false, "followBrightness": true, "mediaMode": 0, "step": 5,
     ])
     hud = prefs.object(forKey: "hud") as? Bool ?? true
     if let data = prefs.data(forKey: "shortcuts"),
@@ -228,6 +233,7 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate {
     wake = prefs.bool(forKey: "wake")
     reconnect = prefs.bool(forKey: "reconnect")
     keys = prefs.bool(forKey: "keys")
+    followBrightness = prefs.bool(forKey: "followBrightness")
     mediaKeys = prefs.bool(forKey: "mediaKeys")
     mediaMode = prefs.integer(forKey: "mediaMode")
     mediaFixedKey = prefs.string(forKey: "mediaFixedKey") ?? ""
@@ -287,6 +293,11 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate {
       }, 1, &spec, nil, nil)
     bind()
     MediaKeyMonitor.shared.enabled = mediaKeys
+    observers.append(NotificationCenter.default.addObserver(
+      forName: NSApplication.didBecomeActiveNotification, object: nil, queue: .main
+    ) { _ in
+      BrightnessFollower.shared.configure()
+    })
     Task { @MainActor in Updater.shared.checkIfDue() }
   }
   func unbind() {
@@ -434,10 +445,11 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate {
       }
     )
   }
-  func woke() { if wake { schedule(known.union(screens().map(screenKey))) } }
+  func woke() { BrightnessFollower.shared.configure(); if wake { schedule(known.union(screens().map(screenKey))) } }
   func changed(_ now: Set<String>) {
     let added = now.subtracting(known)
     known = now
+    BrightnessFollower.shared.configure()
     if !added.isEmpty { dial.probeExternalControls() }
     if reconnect && !added.isEmpty { schedule(added) }
   }
@@ -567,6 +579,7 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate {
   }
   @objc func choose(_ sender: NSMenuItem) { apply(sender.tag) }
   @objc func show() {
+    BrightnessFollower.shared.configure()
     if window == nil {
       let w = NSWindow(
         contentRect: NSRect(x: 0, y: 0, width: 820, height: 620),
@@ -723,7 +736,7 @@ struct Preferences: View {
           } else if model.page == 1 {
             displaysPage
           } else if model.page == 2 {
-            shortcutsPage
+            ScrollView { shortcutsPage }
           } else if model.page == 3 {
             recoveryPage
           } else if model.page == 4 {
@@ -842,6 +855,10 @@ struct Preferences: View {
                 }.controlSize(.small)
               }
               if !builtin(d) { SignalControl(display: d, model: model) }
+              else if hdr.supportsHDR {
+                Label(L10n.t("内屏 HDR 播放由 macOS 自动管理", "macOS manages HDR playback on the built-in display"), systemImage: "play.rectangle.fill")
+                  .font(.caption.weight(.medium)).foregroundStyle(.secondary)
+              }
               Text("\(modeLabel)  ·  \(hdr.summary)")
                 .font(.caption).foregroundStyle(hdr.supportsHDR ? .orange : .secondary)
               VStack(alignment: .leading, spacing: 6) {
@@ -982,6 +999,25 @@ struct Preferences: View {
     VStack(alignment: .leading, spacing: 12) {
       GroupBox {
         VStack(alignment: .leading, spacing: 10) {
+          Toggle(L10n.t("软件亮度跟随系统亮度键（F1/F2）", "Follow brightness keys for software dimming (F1/F2)"), isOn: $model.followBrightness)
+            .onChange(of: model.followBrightness) {
+              BrightnessFollower.shared.configure()
+              model.save()
+            }
+          if model.followBrightness {
+            HStack {
+              if !model.brightnessFeedback.isEmpty && !model.mediaKeys {
+                Text(model.brightnessFeedback).font(.caption).foregroundStyle(.secondary)
+              }
+              Text(model.followStatus).font(.caption).foregroundStyle(.secondary)
+              Spacer()
+              if model.followNeedsAccess {
+                Button(L10n.t("检查输入监控…", "Check Input Monitoring…")) {
+                  BrightnessFollower.shared.requestAccess()
+                }.controlSize(.small).buttonStyle(.borderedProminent)
+              }
+            }
+          }
           Toggle(L10n.t("接管原生亮度/音量/静音键（F1/F2/F10–F12）", "Capture Native Media Keys (F1/F2/F10–F12)"), isOn: $model.mediaKeys)
             .onChange(of: model.mediaKeys) {
               MediaKeyMonitor.shared.enabled = model.mediaKeys
@@ -1007,7 +1043,7 @@ struct Preferences: View {
             Text(model.mediaStatus == "未启用原生功能键" ? L10n.t("未启用原生功能键", "Media keys inactive") : model.mediaStatus)
               .font(.caption).foregroundStyle(.secondary)
             Spacer()
-            if !MediaKeyMonitor.hasPermission() {
+            if model.mediaKeys && !MediaKeyMonitor.hasPermission() {
               Button(L10n.t("授权辅助功能…", "Grant Accessibility…")) {
                 MediaKeyMonitor.requestPermission()
               }
@@ -1016,8 +1052,8 @@ struct Preferences: View {
             }
           }
           Text(L10n.t(
-            "Mac mini 无内建屏：开启上方开关并授予「辅助功能」权限后，F1/F2/F10–F12 可直控外屏（DDC 不支持音量时自动回退系统默认输出）。",
-            "Mac mini tip: enable this switch and grant Accessibility so F1/F2/F10–F12 control external displays (volume falls back to system output if DDC 0x62 is unsupported)."
+            "仅跟随模式只调整使用软件调光的外屏。完整接管优先，需辅助功能权限。两种模式共用目标和步长。",
+            "Follow mode affects only software-dimmed external displays. Full capture takes priority and requires Accessibility. Both use the same target and step."
           )).font(.caption2).foregroundStyle(.secondary)
         }.padding(8)
       }

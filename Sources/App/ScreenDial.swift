@@ -127,6 +127,7 @@ class Dial: NSObject, NSMenuDelegate, NSWindowDelegate {
     removeAudioListeners()
   }
   func syncLiveControls() {
+    for ch in channels.values where ch.usesSoftware { ch.syncSoftware() }
     for (d, ref) in liveBrightness {
       guard let slider = ref.slider, CGDisplayIsOnline(d) != 0, let x = Hardware.light(d) else {
         continue

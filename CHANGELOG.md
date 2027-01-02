@@ -1,8 +1,8 @@
-## ScreenDial 3.9.0
+## ScreenDial 3.10.0
 
-- 菜单和「设置 → 显示器」显示实际输出格式、色深与刷新方式。匹配的 Apple Silicon 外接显示器可直接切换 HDR10 / SDR。
-- 保持分辨率、刷新率、固定或可变刷新方式及信号编码。切换后连续回读模式。手动切换需在 15 秒内确认，未确认会尝试恢复原模式。
-- HDR10 和 SDR 分别记忆软件亮度和对比度。新版预设保存输出格式，旧版预设不改变 HDR。
-- EDR 余量与实际信号分开展示。使用 macOS 私有接口，无法匹配时保留系统设置入口。未接管显示器的物理背光。
+- 新增「软件亮度跟随系统亮度键」。外屏进入软件调光后，可使用 F1/F2，保留 macOS 音量与静音处理。首次使用可能需要在「隐私与安全性」中授权输入监控。
+- 共用现有显示器目标及调节步长。完整功能键接管优先，避免一次按键重复调节。首次探测期间暂存亮度变化，确认是软件调光后再应用。
+- 内屏 HDR 播放由 macOS 自动管理。界面将其与 EDR 余量和外屏信号模式分开展示。
+- 新增亮度键监听状态提示、权限入口及诊断参数 `--check-brightness-keys`。
 
-Apple Silicon · macOS 15+。临时签名，未经 Apple 公证。安装前请退出旧版。许可见 [MITNC-1.1](https://github.com/vlv-squid/ScreenDial/blob/v3.9.0/LICENSE)。
+Apple Silicon · macOS 15+。临时签名，未经 Apple 公证。安装前请退出旧版。许可见 [MITNC-1.1](https://github.com/vlv-squid/ScreenDial/blob/v3.10.0/LICENSE)。

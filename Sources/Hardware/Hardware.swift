@@ -473,7 +473,9 @@ extension Dial {
       self.info(colorMenu, L10n.t("当前色域 · ", "Gamut · ") + activeGamut, "swatchpalette")
       self.info(
         colorMenu, hdr.summary, hdr.supportsHDR ? "sun.max.trianglebadge.exclamationmark" : "display")
-      if hdr.supportsHDR {
+      if builtin(d) && hdr.supportsHDR {
+        self.info(colorMenu, L10n.t("内屏 HDR 播放 · 系统自动管理", "Built-in HDR playback · Automatic"), "play.rectangle.fill")
+      } else if hdr.supportsHDR {
         self.info(
           colorMenu,
           L10n.t("HDR 模式下软件色彩可能降低动态范围", "Software color may reduce HDR range"),
@@ -517,10 +519,11 @@ extension Dial {
       let st = ColorEngine.shared.state(for: d)
       let dimBar = self.level(
         L10n.t("超低亮度", "Dimming"), "moon.stars.fill", Double(st.brightnessDim), 20, 100, into: colorMenu)
+      if !builtin(d) { self.channel(d, 16).extraDimmer = dimBar }
       dimBar.toolTip = L10n.t("通过 Gamma 曲线继续压暗，100% 为原始亮度。", "Software dimming via Gamma LUT.")
       dimBar.commit = { [weak dimBar] v in
         if !ColorEngine.shared.setDimming(d, v) { dimBar?.valueLabel.stringValue = L10n.t("失败", "Fail") }
-        dial.channel(d, 16).syncSoftware()
+        if !builtin(d) { dial.channel(d, 16).syncSoftware() }
       }
       let warmBar = self.level(
         L10n.t("暖色温", "Warmth"), "thermometer.medium", Double(st.warmth), 0, 100, into: colorMenu)
@@ -894,6 +897,7 @@ final class MonitorChannel {
   static let freshTTL: TimeInterval = 2.5
   let d: UInt32, id: UInt8, identity: String
   weak var slider: Level?
+  weak var extraDimmer: Level?
   var last: (Int, Int)?
   var stamp = Date.distantPast
   var pending: Int?
@@ -999,6 +1003,7 @@ final class MonitorChannel {
       if failures >= 3 && pending == nil { fallback = true }
     }
     present()
+    BrightnessFollower.shared.resolved(self)
     if pending != nil {
       refresh()
       return

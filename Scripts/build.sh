@@ -18,6 +18,16 @@ cat > ScreenDial.app/Contents/Info.plist <<PLIST
 PLIST
 swift Scripts/Icon.swift .build/ScreenDial.iconset
 iconutil -c icns .build/ScreenDial.iconset -o ScreenDial.app/Contents/Resources/ScreenDial.icns
-swiftc -O Sources/App/*.swift Sources/Hardware/*.swift Sources/Features/*.swift -o ScreenDial.app/Contents/MacOS/ScreenDial
+swiftc -target "$(uname -m)-apple-macosx${MACOSX_DEPLOYMENT_TARGET}" -O Sources/App/*.swift Sources/Hardware/*.swift Sources/Features/*.swift -o ScreenDial.app/Contents/MacOS/ScreenDial
 cp LICENSE ScreenDial.app/Contents/Resources/LICENSE
-codesign --force --sign - ScreenDial.app
+if [[ -n "${SCREENDIAL_SIGN_IDENTITY:-}" ]]; then
+  codesign --force --options runtime --timestamp --sign "$SCREENDIAL_SIGN_IDENTITY" ScreenDial.app
+  codesign --verify --strict --deep ScreenDial.app
+  details=$(codesign -dv --verbose=4 ScreenDial.app 2>&1)
+  grep -q '^Authority=Developer ID Application:' <<< "$details" || {
+    echo "Expected a Developer ID Application certificate" >&2
+    exit 1
+  }
+else
+  codesign --force --sign - ScreenDial.app
+fi

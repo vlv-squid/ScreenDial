@@ -83,7 +83,7 @@ final class MediaKeyMonitor {
       if enabled { start() } else { stop() }
     }
   }
-  var isActive: Bool { tap != nil }
+  var isActive: Bool { tap.map { CGEvent.tapIsEnabled(tap: $0) } ?? false }
   static func hasPermission() -> Bool {
     // Active CGEvent.tapCreate(options: .defaultTap) requires Accessibility trust.
     AXIsProcessTrusted()
@@ -101,9 +101,10 @@ final class MediaKeyMonitor {
     }
   }
   func refreshStatusText() {
+    BrightnessFollower.shared.configure()
     if !enabled {
       Studio.shared.mediaStatus = L10n.t("未启用原生功能键", "Media keys inactive")
-    } else if tap != nil {
+    } else if isActive {
       Studio.shared.mediaStatus = L10n.t("已启用原生亮度/音量键接管", "Media key capture active")
     } else if !Self.hasPermission() {
       Studio.shared.mediaStatus = L10n.t(
@@ -144,7 +145,8 @@ final class MediaKeyMonitor {
   }
   @discardableResult func start() -> Bool {
     installWakeObserverIfNeeded()
-    if tap != nil {
+    if tap != nil && !isActive { stop() }
+    if isActive {
       stopRetryTimer()
       refreshStatusText()
       return true
@@ -175,6 +177,11 @@ final class MediaKeyMonitor {
     source = src
     if let src { CFRunLoopAddSource(CFRunLoopGetMain(), src, .commonModes) }
     CGEvent.tapEnable(tap: port, enable: true)
+    guard isActive else {
+      stop()
+      startRetryTimer()
+      return false
+    }
     refreshStatusText()
     return true
   }

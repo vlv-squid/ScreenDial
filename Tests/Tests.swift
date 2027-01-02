@@ -125,6 +125,38 @@ precondition(MediaKeyEvent.parse(subtype: 8, data1: (2 << 16) | (0x0A << 8)) == 
 precondition(MediaKeyEvent.parse(subtype: 8, data1: (3 << 16) | (0x0B << 8) | 1) == MediaKeyEvent(kind: .brightnessDown, isDown: false, isRepeat: true))
 precondition(MediaKeyEvent.parse(subtype: 8, data1: (7 << 16) | (0x0A << 8))?.kind == .mute)
 precondition(MediaKeyEvent.parse(subtype: 1, data1: (2 << 16) | (0x0A << 8)) == nil)
+for key in [MediaKeyKind.brightnessDown, .brightnessUp, .soundDown, .soundUp, .mute] {
+  let down = MediaKeyEvent(kind: key, isDown: true, isRepeat: false)
+  let up = MediaKeyEvent(kind: key, isDown: false, isRepeat: false)
+  let held = MediaKeyEvent(kind: key, isDown: true, isRepeat: true)
+  let expected: Int? = key == .brightnessDown ? -5 : key == .brightnessUp ? 5 : nil
+  precondition(BrightnessFollower.delta(for: down, step: 5) == expected)
+  precondition(BrightnessFollower.delta(for: up, step: 5) == nil)
+  precondition(BrightnessFollower.delta(for: held, step: 5) == nil)
+}
+for hardwareFirst in [true,false] {
+  var edges = BrightnessEdges()
+  precondition(edges.accept(-1,hardware:hardwareFirst,at:1))
+  precondition(!edges.accept(-1,hardware:!hardwareFirst,at:1.01))
+  precondition(!edges.accept(-1,hardware:hardwareFirst,at:1.02))
+  precondition(edges.accept(1,hardware:hardwareFirst,at:1.03))
+  precondition(edges.accept(-1,hardware:hardwareFirst,at:1.11))
+}
+print("PASS: brightness edge deduplication in both delivery orders")
+
+precondition(UpdaterCore.isNewer("3.10.0", than: "3.9.0"))
+print("PASS: brightness follow ignores releases, audio and mute; repeat and numeric version order")
+
+precondition(BrightnessHID.direction(page: 0xff01, usage: 32, apple: true, standard: true) == 1)
+precondition(BrightnessHID.direction(page: 0xff01, usage: 33, apple: true, standard: false) == -1)
+precondition(BrightnessHID.direction(page: 0xff01, usage: 33, apple: false, standard: false) == nil)
+precondition(BrightnessHID.direction(page: 12, usage: 111, apple: false, standard: true) == 1)
+precondition(BrightnessHID.direction(page: 12, usage: 112, apple: false, standard: false) == -1)
+precondition(BrightnessHID.direction(page: 7, usage: 58, apple: true, standard: false) == -1)
+precondition(BrightnessHID.direction(page: 7, usage: 58, apple: true, standard: true) == nil)
+precondition(BrightnessHID.direction(page: 7, usage: 4, apple: true, standard: false) == nil)
+print("PASS: HID brightness filter and standard function-key preference")
+
 let sampleDisplays: [(id: UInt32, key: String, builtin: Bool)] = [
   (1, "builtin", true), (2, "ext-a", false), (3, "ext-b", false),
 ]

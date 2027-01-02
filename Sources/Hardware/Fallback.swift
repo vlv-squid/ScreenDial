@@ -39,9 +39,18 @@ extension MonitorChannel {
   }
 
   func syncSoftware() {
+    if id == 16, let dimmer = extraDimmer, dimmer.cell?.isHighlighted != true {
+      let current = ColorEngine.shared.state(for: d).brightnessDim
+      if dimmer.integerValue != current {
+        dimmer.integerValue = current
+        dimmer.render()
+      }
+    }
     guard usesSoftware, let bar = slider, bar.isEnabled, bar.cell?.isHighlighted != true else { return }
     let state = ColorEngine.shared.state(for: d)
-    bar.doubleValue = Double(id == 16 ? state.brightnessDim : state.contrast)
+    let value = Double(id == 16 ? state.brightnessDim : state.contrast)
+    guard bar.doubleValue != value || bar.valueLabel.stringValue != String(Int(value)) + "%" else { return }
+    bar.doubleValue = value
     bar.render()
   }
 
