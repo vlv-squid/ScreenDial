@@ -35,6 +35,10 @@
 
 Keyboard Shortcuts shows the most recent brightness key received. If no feedback appears, check permissions and the display target. If feedback appears without a change, check that the external display uses software dimming and is within its adjustment range. Full capture uses a separate Accessibility permission.
 
+> **Upgrading**　3.10.0 uses ad-hoc signing. macOS may require renewed consent. Quit the old version and replace it in place. If the toggle is on but keys do nothing, remove the old Input Monitoring entry with the minus button, drag in the installed ScreenDial.app, enable it, then quit and reopen the app.
+
+Tested with an M4 Mac mini, Bluetooth Magic Keyboard and Xiaomi G Pro 27U. One isolated down press moved both the menu and the output curve from 100% to 95%, with no further drop for 12 seconds. Software dimming leaves the monitor backlight unchanged.
+
 ## 3.9.0 · HDR10 and SDR
 
 Choose **High Dynamic Range** under an external display in the menu bar or open **Settings → Displays → HDR**. The screen may briefly go black. Confirm within 15 seconds to keep the new signal. Otherwise ScreenDial attempts to restore the original mode.
