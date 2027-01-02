@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/hero.jpg" width="100%" alt="ScreenDial 双屏联动示意图">
+<img src="docs/media/hero-zh.jpg" width="100%" alt="ScreenDial 双屏联动示意图">
 
 **用 Mac 的亮度键控制两块屏幕，在菜单栏切换 HiDPI 和刷新率。**
 
@@ -13,13 +13,15 @@
 
 [下载 DMG 安装包](https://github.com/vlv-squid/ScreenDial/releases/latest) · [核心功能](#核心功能) · [安装与快速开始](#安装与快速开始) · [本地构建](#本地构建) · [更新记录](CHANGELOG.md) · [反馈问题](https://github.com/vlv-squid/ScreenDial/issues/new/choose)
 
+[中文官网](https://vlv-squid.github.io/ScreenDial/zh/) · [24 秒演示](https://vlv-squid.github.io/ScreenDial/zh/#demo) · [v3.13.0](https://github.com/vlv-squid/ScreenDial/releases/tag/v3.13.0)
+
 </div>
 
 ---
 
 ## 3.13.0 · 组合记忆、菜单定制与预设副本
 
-![菜单定制](docs/menu-313.png)
+![菜单定制](docs/media/settings-zh.png)
 
 - **记住桌面**　连接多台显示器，应用排列后点「记住组合」。启动、唤醒或重连时会等待连接稳定，按设备身份、数量和逻辑尺寸匹配排列与主屏。相同组合只保留一份记录。已记住的组合在确认新排列后更新。进入「自动恢复」可暂停或忘记记录。此功能不调整旋转或分辨率，独立于参数预设恢复。
 - **定制菜单**　在「菜单定制」内用上下箭头调整顺序，用开关隐藏功能。下次打开即生效。按住 Option 打开菜单可临时显示隐藏的可用项，设置和退出始终保留。
@@ -27,7 +29,10 @@
 
 开发验证可运行 `zsh Scripts/test.sh`。仅在单内屏 Mac 上手动运行 `zsh Scripts/test-layout.sh`，它会临时添加虚拟显示器、切换主屏并测试重连，期间可能移动窗口。
 
-## 3.12.0 · 多屏排列与预设
+<details>
+<summary>多屏设置、按键授权、HDR 与硬件实测记录</summary>
+
+## 多屏排列与预设
 
 ![显示器排列面板](docs/layout-312.png)
 
@@ -35,7 +40,7 @@
 
 保存预设时会记录外屏旋转、布局和主屏。旧预设可正常读取，重新保存即可补齐这些信息。手动应用时才会恢复方向和排列。镜像、身份重复、未激活或连接组合不一致时不会套用布局。
 
-## 3.11.0 · 独立亮度键助手与外屏旋转
+## 独立亮度键助手与外屏旋转
 
 1. 在「设置 → 键盘快捷键」开启软件亮度跟随，点击「启用独立助手」。
 2. 将 Finder 选中的 **ScreenDialKeys.app** 加到「系统设置 → 隐私与安全性 → 输入监控」，允许后重新打开 ScreenDial。看到「独立助手已连接」即可。
@@ -98,6 +103,8 @@ ScreenDial 会分别检测亮度、对比度和屏幕音量。首次连接请等
 3. 按 F1 或 F2 试调亮度。调好后，打开 **配置预设**，把每块屏幕的参数保存到办公、阅读或影音。
 
 <img src="docs/presets-zh.png" width="760" alt="配置预设页中两块屏幕的办公、阅读和影音参数">
+
+</details>
 
 ## 核心功能
 

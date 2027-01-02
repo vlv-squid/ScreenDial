@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="docs/hero.jpg" width="100%" alt="ScreenDial on two displays with one continuous wallpaper">
+<img src="docs/media/hero-en.jpg" width="100%" alt="ScreenDial on two displays with one continuous wallpaper">
 
 **Control both displays with your Mac’s brightness keys. Switch HiDPI modes and refresh rates from the menu bar.**
 
@@ -13,13 +13,15 @@
 
 [Download DMG](https://github.com/vlv-squid/ScreenDial/releases/latest) · [Features](#features) · [Install](#installation) · [Build Locally](#build-locally) · [Changelog](CHANGELOG.md) · [Report an Issue](https://github.com/vlv-squid/ScreenDial/issues/new/choose)
 
+[Website](https://vlv-squid.github.io/ScreenDial/) · [24-second demo](https://vlv-squid.github.io/ScreenDial/#demo) · [v3.13.0](https://github.com/vlv-squid/ScreenDial/releases/tag/v3.13.0)
+
 </div>
 
 ---
 
 ## 3.13.0 · Layout recall, menu customization and preset copies
 
-![Menu customization](docs/menu-313.png)
+![Menu customization](docs/media/settings-en.png)
 
 - **Remember a desktop** — Apply a multi-display layout and click **Remember**. At launch, wake or reconnect, ScreenDial matches display identities and logical sizes before restoring arrangement and main display. Each set has one record. Confirming a new arrangement updates a remembered set. Pause recall or forget a record under **Recovery**. Layout recall leaves rotation and resolution alone and runs separately from parameter recovery.
 - **Customize menus** — Under **Menu Layout**, move features with the arrows and hide them with switches. Hold Option when opening the menu to temporarily reveal hidden supported items. Settings and Quit stay available.
@@ -27,7 +29,10 @@
 
 Run `zsh Scripts/test.sh` for automated tests. Run `zsh Scripts/test-layout.sh` manually on a Mac with one built-in display only. It temporarily adds a virtual screen, changes the main display and simulates reconnection. Windows may move.
 
-## 3.12.0 · Display arrangement and presets
+<details>
+<summary>Display setup, key permissions, HDR and hardware test notes</summary>
+
+## Display arrangement and presets
 
 ![Display arrangement panel](docs/layout-312.png)
 
@@ -35,7 +40,7 @@ In **Settings → Displays**, choose **Identify** to show display numbers. Drag 
 
 Save a preset to capture external rotation, arrangement and main display. Resave older presets to include the new fields. Only manual preset application restores orientation and placement. Mirroring, ambiguous identities, inactive displays and mismatched display sets prevent layout restoration.
 
-## 3.11.0 · Persistent brightness helper and external rotation
+## Persistent brightness helper and external rotation
 
 1. Under **Settings → Keyboard Shortcuts**, enable software brightness following and choose **Enable ScreenDialKeys**.
 2. Add the selected **ScreenDialKeys.app** to **System Settings → Privacy & Security → Input Monitoring**, grant access, and reopen ScreenDial. Look for **ScreenDialKeys connected**.
@@ -98,6 +103,8 @@ Software adjustments can affect HDR range. After changing cables or enabling DDC
 3. Press F1 or F2 to adjust brightness. Open **Presets** and save your settings for each display under Office, Reading or Cinema.
 
 <img src="docs/presets-en.png" width="760" alt="Office, Reading and Cinema presets with separate settings for two displays">
+
+</details>
 
 ## Features
 
