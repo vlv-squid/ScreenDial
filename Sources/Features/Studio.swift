@@ -6,6 +6,8 @@ struct Memory: Codable {
   var light: Float?, sound: Float?, tone: Int?
   var softwareLight: Int?, softwareTone: Int?
   var hdrEnabled: Bool?
+  var rotation: Int?
+  var position: SavedPosition?
   func merging(_ newer: Memory) -> Memory {
     var merged = newer
     merged.light = newer.softwareLight == nil ? (newer.light ?? light) : nil
@@ -15,6 +17,8 @@ struct Memory: Codable {
   }
   var summary: String {
     var a = ["\(width) × \(height)", "\(Int(rate.rounded())) Hz"]
+    if let position { a.append(position.primary ? L10n.t("主屏","Main") : "(\(position.x), \(position.y))") }
+    if let rotation { a.append("\(rotation)°") }
     if let hdrEnabled { a.append(hdrEnabled ? "HDR10" : "SDR") }
     if let softwareLight { a.append(L10n.t("软件亮度", "Dimming") + " \(softwareLight)%") }
     if let softwareTone { a.append(L10n.t("软件对比", "SW contrast") + " \(softwareTone)%") }
@@ -166,6 +170,7 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate {
   var monitor: Any?
   @MainActor func capture() async -> SceneMap {
     var result = SceneMap()
+    let layout = DesktopLayout.read()
     let active = screens()
     let duplicates = Hardware.onlineDuplicateKeys()
     for d in active {
@@ -183,7 +188,9 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate {
         tone: local ? state.contrast : softTone ? nil : await getDDC(d, 18),
         softwareLight: softLight ? state.brightnessDim : nil,
         softwareTone: softTone ? state.contrast : nil,
-        hdrEnabled: HDRLink.target(d) == nil ? nil : HDRLink.read(d)?.enabled)
+        hdrEnabled: HDRLink.target(d) == nil ? nil : HDRLink.read(d)?.enabled,
+        rotation: Rotation.supported(d) ? Rotation.current(d) : nil,
+        position: layout?.saved(d))
     }
     return result
   }
@@ -449,6 +456,7 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate {
   func changed(_ now: Set<String>) {
     let added = now.subtracting(known)
     known = now
+    objectWillChange.send()
     BrightnessFollower.shared.configure()
     if !added.isEmpty { dial.probeExternalControls() }
     if reconnect && !added.isEmpty { schedule(added) }
@@ -491,14 +499,39 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate {
     let duplicates = Hardware.onlineDuplicateKeys()
     var previous = [UInt32: CGDisplayMode]()
     var modeFailed = Set<String>()
-    func rollback() {
-      for (id, m) in previous where CGDisplayIsOnline(id) != 0 {
+    let layoutBefore = DesktopLayout.read()
+    var turned = [(UInt32,String,Int)]()
+    let original = Dictionary(uniqueKeysWithValues:active.map { ($0,screenKey($0)) })
+    func rollback() async {
+      for (id,key,angle) in turned.reversed() {
+        if !(await Rotation.apply(id,key:key,angle:angle)) { dial.warn("未能恢复原方向，请检查系统显示设置。") }
+      }
+      for (id, m) in previous where CGDisplayIsOnline(id) != 0 && original[id] == screenKey(id) {
         if CGDisplaySetDisplayMode(id, m, nil) != .success { dial.warn("恢复失败，请检查系统显示设置。") }
+      }
+      if let layoutBefore, layoutBefore.panels.count > 1, DesktopLayout.read() != layoutBefore,
+         !(await layoutBefore.write()) { dial.warn("未能恢复原排列，请检查系统显示设置。") }
+    }
+    // Only an explicit Apply may change orientation or move the desktop.
+    if only == nil {
+      for d in active {
+        let k = screenKey(d)
+        guard !duplicates.contains(k), let angle = scenes[i][k]?.rotation,
+              angle != Rotation.current(d) else { continue }
+        guard Rotation.angles.contains(angle), Rotation.supported(d),
+              let old = CGDisplayCopyDisplayMode(d) else { modeFailed.insert(k); continue }
+        previous[d] = old
+        turned.append((d,k,Rotation.current(d)))
+        if !(await Rotation.apply(d,key:k,angle:angle)) {
+          await rollback()
+          status = "旋转失败，已尝试恢复"
+          return [k]
+        }
       }
     }
     for d in active {
       let k = screenKey(d)
-      guard !duplicates.contains(k) else {
+      guard original[d] == k, !modeFailed.contains(k), !duplicates.contains(k) else {
         if only?.contains(k) ?? true, scenes[i][k] != nil { modeFailed.insert(k) }
         continue
       }
@@ -513,20 +546,48 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate {
         modeFailed.insert(k)
         continue
       }
-      previous[d] = old
+      if previous[d] == nil { previous[d] = old }
       guard CGDisplaySetDisplayMode(d, m, nil) == .success,
         CGDisplayCopyDisplayMode(d).map(v.matches) == true
       else {
         if CGDisplayIsOnline(d) != 0 { _ = CGDisplaySetDisplayMode(d, old, nil) }
-        previous.removeValue(forKey: d)
+        if !turned.contains(where:{$0.0 == d}) { previous.removeValue(forKey:d) }
         modeFailed.insert(k)
         continue
       }
     }
-    if !previous.isEmpty && !dial.confirmMode("预设 · " + names[i]) {
-      rollback()
-      status = "已取消分辨率变更"
-      return []
+    if turned.contains(where:{ modeFailed.contains($0.1) }) {
+      await rollback()
+      status = L10n.t("旋转后无法匹配预设分辨率，已尝试恢复","Preset resolution unavailable after rotation. Attempted rollback.")
+      return modeFailed
+    }
+    var proposed: DesktopLayout?
+    var skippedLayout = false
+    if only == nil, active.contains(where:{ scenes[i][screenKey($0)]?.position != nil }) {
+      if modeFailed.isEmpty, let current = DesktopLayout.read(), let target = current.restoring(scenes[i]) {
+        if current != target {
+          guard await target.write() else {
+            await rollback()
+            status = "排列失败，已尝试恢复"
+            return Set(target.members)
+          }
+          proposed = target
+        }
+      } else { skippedLayout = true }
+    }
+    if !previous.isEmpty || proposed != nil {
+      guard dial.confirmMode("预设 · " + names[i]) else {
+        await rollback()
+        status = "已取消显示变更"
+        return []
+      }
+      if let target = proposed {
+        guard DesktopLayout.read() == target, await target.write(.permanently) else {
+          await rollback()
+          status = "未能保存显示器排列"
+          return Set(target.members)
+        }
+      }
     }
     let currentScreens = screens()
     let currentKeys = Set(currentScreens.map(screenKey))
@@ -542,7 +603,7 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate {
       guard only?.contains(k) ?? true, let v = scenes[i][k], let old = CGDisplayCopyDisplayMode(d)
       else { continue }
       count += 1
-      guard v.matches(old) else {
+      guard !modeFailed.contains(k), v.matches(old) else {
         modeFailed.insert(k)
         continue
       }
@@ -575,6 +636,7 @@ final class Studio: NSObject, ObservableObject, NSWindowDelegate {
       targets: expected, available: currentKeys, modeFailed: modeFailed, paramFailed: paramFailed)
     status =
       count == 0 ? "没有匹配的显示器" : names[i] + " · \(count) 台显示器" + (failed.isEmpty ? "已应用" : "部分参数未恢复")
+    if skippedLayout { status += L10n.t(" · 屏幕组合不匹配，已跳过排列"," · Layout skipped for this display set") }
     return failed
   }
   @objc func choose(_ sender: NSMenuItem) { apply(sender.tag) }
@@ -771,8 +833,9 @@ struct Preferences: View {
   }
 
   private var presetsPage: some View {
+    ScrollView {
     VStack(alignment: .leading, spacing: 14) {
-      Text(L10n.t("保存当前连接的屏幕参数。未连接的屏幕保留原记录。", "Save parameters for connected displays. Offline displays keep saved records."))
+      Text(L10n.t("手动应用可恢复旋转、排列和主屏。唤醒与重连时不移动桌面。", "Apply manually to restore orientation, layout and main display. Wake and reconnect leave the desktop in place."))
         .foregroundStyle(.secondary)
       ForEach(0..<3, id: \.self) { i in
         GroupBox {
@@ -809,10 +872,13 @@ struct Preferences: View {
     }
   }
 
+  }
+
   private var displaysPage: some View {
     let _ = color.profileRevision
     return ScrollView {
       VStack(alignment: .leading, spacing: 12) {
+        ArrangementView(model:model)
         ForEach(NSScreen.screens.compactMap { s -> (UInt32, String, String)? in
           guard let id = s.deviceDescription[.init("NSScreenNumber")] as? UInt32 else { return nil }
           let fallback = builtin(id)

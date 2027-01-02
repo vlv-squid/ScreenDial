@@ -17,6 +17,14 @@
 
 ---
 
+## 3.12.0 · Display arrangement and presets
+
+![Display arrangement panel](docs/layout-312.png)
+
+In **Settings → Displays**, choose **Identify** to show display numbers. Drag the previews to snap their edges together. Choose the main display (white bar), then **Apply Layout**. Alternatively, choose **Make Main Display** in the menu bar. Confirm within 15 seconds or the app will try to restore the original layout.
+
+Save a preset to capture external rotation, arrangement and main display. Resave older presets to include the new fields. Only manual preset application restores orientation and placement. Mirroring, ambiguous identities, inactive displays and mismatched display sets prevent layout restoration.
+
 ## 3.11.0 · Persistent brightness helper and external rotation
 
 1. Under **Settings → Keyboard Shortcuts**, enable software brightness following and choose **Enable ScreenDialKeys**.
@@ -180,7 +188,7 @@ docs/         # App icon and README screenshots
 - **V3.5**: Directory restructure & multi-file `swiftc` build, unified `ColorEngine`, HDR/EDR inspection, dedicated Displays tab, and `MITNC-1.1` release bundles
 - **V3.6**: Display-only RGB ICC gamut switcher, external DDC `0x14` hardware color presets & RGB gains, and custom display aliases
 - **V3.7**: Live in-app English/Chinese switcher (`System / 简体中文 / English` + sidebar `中/EN` toggle), full-height flush sidebar layout & pixel-aligned UI (`820×620`)
-- **V4.0+**: Menu bar customization, display arrangement/primary switching, DDC input-source switching, and automation rules
+- **V4.0+**: Menu bar customization, DDC input-source switching, and automation rules
 
 ## License
 

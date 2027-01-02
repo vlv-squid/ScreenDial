@@ -17,6 +17,20 @@ if CommandLine.arguments.contains("--check-brightness-keys") {
   print(Studio.shared.followStatus)
   exit(0)
 }
+if CommandLine.arguments.contains("--check-menu-icons") {
+  guard #available(macOS 27.0, *) else { print("System default icon policy"); exit(0) }
+  dial.menuNeedsUpdate(dial.menu)
+  func rows(_ menu:NSMenu) -> [NSMenuItem] {
+    menu.items.flatMap { [$0] + ($0.submenu.map(rows) ?? []) }
+  }
+  let icons = rows(dial.menu).filter { $0.image != nil }
+  let visible = icons.filter {
+    $0.responds(to:NSSelectorFromString("preferredImageVisibility")) &&
+      ($0.value(forKey:"preferredImageVisibility") as? NSNumber)?.intValue == 1
+  }
+  print("Menu items requesting visible icons:",visible.count,"of",icons.count)
+  exit(!icons.isEmpty && visible.count == icons.count ? 0 : 1)
+}
 if CommandLine.arguments.contains("--diagnose") {
   for line in Hardware.diagnoseLines() { print(line) }
   for d in Hardware.onlineDisplays() {

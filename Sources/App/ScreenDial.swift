@@ -335,6 +335,9 @@ class Dial: NSObject, NSMenuDelegate, NSWindowDelegate {
         menu.addItem(.separator())
         continue
       }
+      if activeScreens.count > 1, CGDisplayIsMain(d) == 0, DesktopLayout.read() != nil {
+        action(menu,L10n.t("设为主屏","Make Main Display"),"menubar.rectangle",#selector(makePrimary(_:))).representedObject = (d,baseKey)
+      }
       let list: [CGDisplayMode]
       if let cached = catalogs[d] {
         list = cached
@@ -471,6 +474,9 @@ class Dial: NSObject, NSMenuDelegate, NSWindowDelegate {
       item.target = Studio.shared
       item.tag = i
     }
+    if activeScreens.count > 1 {
+      action(menu,L10n.t("排列显示器…","Arrange Displays…"),"rectangle.3.group",#selector(arrangeScreens))
+    }
     let prefs = action(
       menu, L10n.t("ScreenDial 设置…", "ScreenDial Settings…"), "slider.horizontal.3",
       #selector(Studio.show))
@@ -490,9 +496,11 @@ class Dial: NSObject, NSMenuDelegate, NSWindowDelegate {
   func showIcons(_ menu: NSMenu) {
     func reveal(_ menu: NSMenu) {
       for row in menu.items {
-        #if compiler(>=6.4)
-          if row.image != nil { row.preferredImageVisibility = .visible }
-        #endif
+        // The release runner may use a pre-27 SDK. AppKit 27 exposes
+        // NSMenuItem.preferredImageVisibility at runtime (visible = 1).
+        if row.image != nil, row.responds(to:NSSelectorFromString("setPreferredImageVisibility:")) {
+          row.setValue(NSNumber(value:1),forKey:"preferredImageVisibility")
+        }
         if let child = row.submenu { reveal(child) }
       }
     }

@@ -6,6 +6,16 @@ import Foundation
 let app = NSApplication.shared
 app.setActivationPolicy(.accessory)
 let dial = Dial()
+if #available(macOS 27.0, *) {
+  let root = NSMenu()
+  let nested = dial.group(root,"Displays","display")
+  let child = dial.action(nested,"Color","paintpalette",nil)
+  dial.showIcons(root)
+  for row in [root.items[0],child] {
+    precondition(row.image != nil && (row.value(forKey:"preferredImageVisibility") as? NSNumber)?.intValue == 1)
+  }
+  print("PASS: explicit top-level and nested menu icons on macOS 27")
+}
 
 precondition(Redmi.validHost("MiTV-Sample.local"))
 precondition(!Redmi.validHost("MiTV-name.local.example.com"))
@@ -47,6 +57,35 @@ let encoded = try JSONEncoder().encode(["screen": merged])
 let decoded = try JSONDecoder().decode(SceneMap.self, from: encoded)
 precondition(decoded["screen"]?.tone == 80)
 print("PASS: missing values, explicit zero, refresh rate, preset round trip")
+let desktop = DesktopLayout(panels:[
+  .init(id:1,key:"a",rect:CGRect(x:0,y:0,width:1440,height:900)),
+  .init(id:2,key:"b",rect:CGRect(x:1440,y:0,width:1080,height:1920))
+])
+let vertical = desktop.moving(2,to:CGPoint(x:0,y:915))
+precondition(vertical.valid && vertical.panels[1].rect.origin == CGPoint(x:0,y:900))
+let newMain = vertical.selecting(2)
+precondition(newMain.primary == 2 && newMain.panels[0].rect.origin.y == -900)
+precondition(newMain.selecting(1) == vertical)
+var invalid = desktop
+invalid.panels[1].rect.origin.x = 1439
+precondition(!invalid.valid)
+invalid.panels[1].rect.origin.x = 1441
+precondition(!invalid.valid)
+invalid.panels[1].rect.origin = CGPoint(x:1440,y:900)
+precondition(!invalid.valid)
+var scene = SceneMap()
+for p in newMain.panels {
+  var entry = baseline
+  entry.position = newMain.saved(p.id)
+  entry.rotation = p.id == 2 ? 270 : nil
+  scene[p.key] = entry
+}
+let roundTrip = try JSONDecoder().decode(SceneMap.self,from:JSONEncoder().encode(scene))
+precondition(roundTrip["b"]?.rotation == 270 && desktop.restoring(roundTrip) == newMain)
+precondition(decoded["screen"]?.position == nil && decoded["screen"]?.rotation == nil)
+scene.removeValue(forKey:"a")
+precondition(desktop.restoring(scene) == nil)
+print("PASS: snap, rebase, layout validation, preset geometry and legacy decoding")
 let sample = MonitorChannel(0, 16)
 let bar = Level()
 sample.slider = bar
