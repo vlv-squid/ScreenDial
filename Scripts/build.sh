@@ -20,6 +20,7 @@ swift Scripts/Icon.swift .build/ScreenDial.iconset
 iconutil -c icns .build/ScreenDial.iconset -o ScreenDial.app/Contents/Resources/ScreenDial.icns
 swiftc -target "$(uname -m)-apple-macosx${MACOSX_DEPLOYMENT_TARGET}" -O Sources/App/*.swift Sources/Hardware/*.swift Sources/Features/*.swift -o ScreenDial.app/Contents/MacOS/ScreenDial
 cp LICENSE ScreenDial.app/Contents/Resources/LICENSE
+zsh Scripts/helper.sh
 if [[ -n "${SCREENDIAL_SIGN_IDENTITY:-}" ]]; then
   codesign --force --options runtime --timestamp --sign "$SCREENDIAL_SIGN_IDENTITY" ScreenDial.app
   codesign --verify --strict --deep ScreenDial.app

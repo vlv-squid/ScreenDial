@@ -21,40 +21,58 @@ final class BrightnessFollower {
   }
 
   func requestAccess() {
-    if !CGPreflightListenEventAccess() { _ = CGRequestListenEventAccess() }
-    configure()
-    if !listening, let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent") {
-      NSWorkspace.shared.open(url)
-    }
+    let agent = KeyAgent.shared
+    do {
+      if !agent.installed || !FileManager.default.fileExists(atPath:KeyAgent.location.path) { try agent.install() }
+      agent.start(request:true)
+      configure()
+      NSWorkspace.shared.activateFileViewerSelecting([KeyAgent.location])
+      if let url = URL(string:"x-apple.systempreferences:com.apple.preference.security?Privacy_ListenEvent") {
+        NSWorkspace.shared.open(url)
+      }
+    } catch { dial.warn(error.localizedDescription) }
+  }
+
+  func updateStatus() {
+    let studio = Studio.shared
+    let external = screens().filter { !builtin($0) }
+    let active = MediaKeyMonitor.shared.isActive
+    let shouldListen = studio.followBrightness && !active && !external.isEmpty
+    let agent = KeyAgent.shared
+    let message: String
+    if !studio.followBrightness { message = "" }
+    else if external.isEmpty { message = L10n.t("等待外接显示器","Waiting for external display") }
+    else if active { message = L10n.t("由原生功能键接管处理","Full capture active") }
+    else if agent.ready { message = L10n.t("独立助手已连接","ScreenDialKeys connected") }
+    else if agent.installed && !agent.unavailable { message = L10n.t("正在连接助手…","Connecting…") }
+    else if listening || BrightnessHID.shared.active { message = L10n.t("主程序监听中","App listener active") }
+    else { message = L10n.t("请允许 ScreenDialKeys 输入监控","Allow Input Monitoring for ScreenDialKeys") }
+    if studio.followStatus != message { studio.followStatus = message }
+    let needsAccess = shouldListen && !agent.ready
+    if studio.followNeedsAccess != needsAccess { studio.followNeedsAccess = needsAccess }
   }
 
   func configure() {
     let studio = Studio.shared
     let external = screens().filter { !builtin($0) }
-    let active = MediaKeyMonitor.shared.isActive
-    let shouldListen = studio.followBrightness && !active && !external.isEmpty
-    defer {
-      let message: String
-      if !studio.followBrightness { message = "" }
-      else if external.isEmpty { message = L10n.t("等待外接显示器", "Waiting for an external display") }
-      else if active { message = L10n.t("由原生功能键接管处理", "Handled by media key capture") }
-      else if listening || BrightnessHID.shared.active { message = L10n.t("仅跟随亮度键，音量和静音由系统处理", "Brightness only. macOS handles volume and mute.") }
-      else { message = L10n.t("监听不可用，请检查输入监控权限", "Listener unavailable. Check Input Monitoring.") }
-      if studio.followStatus != message { studio.followStatus = message }
-      let needsAccess = shouldListen && !listening && !BrightnessHID.shared.active
-      if studio.followNeedsAccess != needsAccess { studio.followNeedsAccess = needsAccess }
-    }
+    let agent = KeyAgent.shared
+    let enabled = studio.followBrightness && !MediaKeyMonitor.shared.isActive && !external.isEmpty
+    defer { updateStatus() }
+    if !enabled { agent.stop() }
+    else if agent.installed { agent.start() }
+    let shouldListen = enabled && !agent.installed
     if !shouldListen { BrightnessHID.shared.stop() }
     if !shouldListen || (port != nil && !listening) {
       if let source { CFRunLoopRemoveSource(CFRunLoopGetMain(), source, .commonModes) }
       if let port { CFMachPortInvalidate(port) }
       port = nil
       source = nil
-      pending.removeAll()
-      if !shouldListen { return }
+      if !enabled { pending.removeAll() }
+      if !enabled { return }
     }
     let valid = Set(external.map { DDCCoordinator.key($0,screenKey($0),16) })
     pending = pending.filter { valid.contains($0.key) }
+    guard shouldListen else { return }
     if let port { CGEvent.tapEnable(tap: port, enable: true); return }
     guard CGPreflightListenEventAccess() || AXIsProcessTrusted() else { return }
     BrightnessHID.shared.onPress = { [weak self] sign in

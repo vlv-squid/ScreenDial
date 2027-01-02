@@ -134,6 +134,12 @@ for key in [MediaKeyKind.brightnessDown, .brightnessUp, .soundDown, .soundUp, .m
   precondition(BrightnessFollower.delta(for: up, step: 5) == nil)
   precondition(BrightnessFollower.delta(for: held, step: 5) == nil)
 }
+precondition(Rotation.angles == [0,90,180,270])
+for d in screens() where builtin(d) { precondition(!Rotation.supported(d)) }
+precondition(KeyAgent.location.lastPathComponent == "ScreenDialKeys.app")
+precondition(!KeyAgent.location.path.hasPrefix(Bundle.main.bundlePath + "/"))
+print("PASS: external rotation options and independent helper path")
+
 for hardwareFirst in [true,false] {
   var edges = BrightnessEdges()
   precondition(edges.accept(-1,hardware:hardwareFirst,at:1))

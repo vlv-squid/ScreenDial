@@ -655,6 +655,7 @@ extension Dial {
       }
       if includeSystemAudio { addSystemAudioSlider(display: d) }
     }
+    if !builtin(d) { rotationMenu(menu,d) }
     if !builtin(d), let signal = HDRLink.read(d) {
       if HDRLink.target(d) != nil && !Hardware.onlineDuplicateKeys().contains(screenKey(d)) {
         let row = action(menu, L10n.t("高动态范围", "High Dynamic Range") + "  ·  " + HDRLink.output(d),

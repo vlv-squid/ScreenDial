@@ -8,6 +8,11 @@ if CommandLine.arguments.contains("--check-brightness-keys") {
   let follow = BrightnessFollower.shared
   Studio.shared.followBrightness = UserDefaults.standard.object(forKey: "followBrightness") as? Bool ?? true
   follow.configure()
+  let end = Date().addingTimeInterval(5)
+  while KeyAgent.shared.installed && !KeyAgent.shared.ready && !KeyAgent.shared.unavailable && Date() < end {
+    RunLoop.main.run(until:Date().addingTimeInterval(0.05))
+  }
+  print("Helper ready:",KeyAgent.shared.ready)
   print("Input monitoring:", CGPreflightListenEventAccess(), "Passive tap:", follow.listening, "Brightness HID:", BrightnessHID.shared.active)
   print(Studio.shared.followStatus)
   exit(0)
@@ -16,7 +21,7 @@ if CommandLine.arguments.contains("--diagnose") {
   for line in Hardware.diagnoseLines() { print(line) }
   for d in Hardware.onlineDisplays() {
     let kind = builtin(d) ? "Builtin" : "External"
-    if !builtin(d) { print("Output:", HDRLink.output(d)) }
+    if !builtin(d) { print("Output:", HDRLink.output(d), "Rotation:",Rotation.current(d),"Available:",Rotation.supported(d)) }
     print("\(kind) display: \(HDRStatus.inspect(display: d).summary)")
   }
   print("HDR probe: \(ColorEngine.hdrSymbolProbe())")

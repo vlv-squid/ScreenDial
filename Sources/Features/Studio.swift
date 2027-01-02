@@ -854,7 +854,7 @@ struct Preferences: View {
                   model.status = L10n.t("已恢复「\(displayTitle)」原始色彩", "Reset color for \(displayTitle)")
                 }.controlSize(.small)
               }
-              if !builtin(d) { SignalControl(display: d, model: model) }
+              if !builtin(d) { SignalControl(display: d, model: model); RotationControl(display: d, model: model) }
               else if hdr.supportsHDR {
                 Label(L10n.t("内屏 HDR 播放由 macOS 自动管理", "macOS manages HDR playback on the built-in display"), systemImage: "play.rectangle.fill")
                   .font(.caption.weight(.medium)).foregroundStyle(.secondary)
@@ -1012,9 +1012,10 @@ struct Preferences: View {
               Text(model.followStatus).font(.caption).foregroundStyle(.secondary)
               Spacer()
               if model.followNeedsAccess {
-                Button(L10n.t("检查输入监控…", "Check Input Monitoring…")) {
+                Button(L10n.t("启用独立助手…", "Enable ScreenDialKeys…")) {
                   BrightnessFollower.shared.requestAccess()
                 }.controlSize(.small).buttonStyle(.borderedProminent)
+                .help(L10n.t("首次启用请允许 ScreenDialKeys 输入监控。升级主程序时将保留该助手。","Allow ScreenDialKeys in Input Monitoring once. App upgrades retain the installed helper."))
               }
             }
           }

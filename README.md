@@ -17,12 +17,23 @@
 
 ---
 
+## 3.11.0 · Persistent brightness helper and external rotation
+
+1. Under **Settings → Keyboard Shortcuts**, enable software brightness following and choose **Enable ScreenDialKeys**.
+2. Add the selected **ScreenDialKeys.app** to **System Settings → Privacy & Security → Input Monitoring**, grant access, and reopen ScreenDial. Look for **ScreenDialKeys connected**.
+3. Replace the main app normally. Keep the installed helper at `~/Library/Application Support/ScreenDial/ScreenDialKeys.app` and retain the app preferences.
+
+The helper reports brightness direction and connection status only. It stops when following is off, no external display is present, full capture takes over, or ScreenDial exits. Initial migration needs separate consent. Replacing the helper or resetting privacy permissions may require renewed consent. Accessibility for full capture remains separate.
+
+**Rotation** — Expand an external display in the menu or open **Settings → Displays**. Choose 0°, 90°, 180° or 270°. Confirm within 15 seconds or ScreenDial attempts to restore the original orientation. Direct rotation excludes internal, mirrored, ambiguous and unsupported displays. This feature uses a private macOS interface.
+
+On an M4 Mac mini with a Xiaomi G Pro 27U, 90°, 180° and 270° all retained 160 Hz and 10-bit HDR10. Each unconfirmed rotation automatically returned to the original 0° orientation.
+
 ## 3.10.0 · Follow brightness keys
 
 **Settings → Shortcuts → Follow brightness keys for software dimming** is on by default. F1/F2 use the selected step for software-dimmed external displays (20–100%). Standard function-key layouts may require Fn.
 
 - Follow mode leaves volume, mute and built-in brightness to macOS. It respects the cursor, fixed display or sync target. Active full capture takes priority to prevent double adjustments.
-- If the listener is unavailable, click **Check Input Monitoring**, allow ScreenDial in **Privacy & Security → Input Monitoring**, then relaunch if requested. The listener uses system-defined events and brightness controls, including the Apple keyboard’s F1/F2 elements. It does not record typed text. After ad-hoc signature changes you may need to remove and re-add ScreenDial.
 - macOS manages built-in HDR playback automatically. Current EDR headroom does not indicate an HDR switch.
 
 ### Single presses and permissions
@@ -169,7 +180,7 @@ docs/         # App icon and README screenshots
 - **V3.5**: Directory restructure & multi-file `swiftc` build, unified `ColorEngine`, HDR/EDR inspection, dedicated Displays tab, and `MITNC-1.1` release bundles
 - **V3.6**: Display-only RGB ICC gamut switcher, external DDC `0x14` hardware color presets & RGB gains, and custom display aliases
 - **V3.7**: Live in-app English/Chinese switcher (`System / 简体中文 / English` + sidebar `中/EN` toggle), full-height flush sidebar layout & pixel-aligned UI (`820×620`)
-- **V4.0+**: Menu bar customization, display arrangement/rotation/primary switching, DDC input-source switching, and automation rules
+- **V4.0+**: Menu bar customization, display arrangement/primary switching, DDC input-source switching, and automation rules
 
 ## License
 
